@@ -1,10 +1,10 @@
 import json
 import torch
-x = torch.tensor([[(int)(1), (int)(2), (int)(3)], [(int)(4), (int)(-5), (int)(6)], [(int)(7), (int)(8), (int)(9)]])
-x=torch.ops.aten.abs(self=x)           # schema "aten::abs"
-x=torch.ops.aten.fft_fft(n=8,self=x)  # schema "aten::fft_fft"
+#x = torch.tensor([[(int)(1), (int)(2), (int)(3)], [(int)(4), (int)(-5), (int)(6)], [(int)(7), (int)(8), (int)(9)]])
+#x=torch.ops.aten.abs(self=x)           # schema "aten::abs"
+#x=torch.ops.aten.fft_fft(n=8,self=x)  # schema "aten::fft_fft"
 
-print(x)
+#print(x)
 import torch
 
 schemas = torch._C._jit_get_all_schemas()
