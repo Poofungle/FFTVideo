@@ -209,6 +209,7 @@ def applyFTT(input_path, output_path):
         print(sum(t.untyped_storage().nbytes() for t in encoded_tensors) / 2 ** 20, "MiB held",i)
 
 
+
     print(az-time.time())
     print("Writing to file...")
     stacktofile(encoded_tensors, output_path)

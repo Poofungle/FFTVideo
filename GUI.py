@@ -1,8 +1,9 @@
 import json
 import math
 import random
+import sys
 from collections import deque
-
+from multiprocessing import Process
 import dearpygui.dearpygui as dpg
 import torch
 import importlib
@@ -10,30 +11,31 @@ from operator import attrgetter
 from pathlib import Path
 
 from GraphStuff import *
+from mainWithRunStrRewrite import applyFTT
+if __name__ == '__main__':
+    SAVE_DIR = Path("saves")
+    SAVE_DIR.mkdir(exist_ok=True)
 
-SAVE_DIR = Path("saves")
-SAVE_DIR.mkdir(exist_ok=True)
+    EDITOR = "NodeEditor"
+    def get_object_from_path(dotted_path: str):
+      parts = dotted_path.split(".")
+      obj = importlib.import_module(parts[0])
+      if len(parts) > 1:
+        obj = attrgetter(".".join(parts[1:]))(obj)
+      return obj
 
-EDITOR = "NodeEditor"
-def get_object_from_path(dotted_path: str):
-  parts = dotted_path.split(".")
-  obj = importlib.import_module(parts[0])
-  if len(parts) > 1:
-    obj = attrgetter(".".join(parts[1:]))(obj)
-  return obj
+    def getDoc(path):
+        func = get_object_from_path(path)
+        return getattr(func, "__doc__", None)
 
-def getDoc(path):
-    func = get_object_from_path(path)
-    return getattr(func, "__doc__", None)
-
-with open('atens.json', 'r') as file:
-    funcs = json.load(file)
+    with open('atens.json', 'r') as file:
+        funcs = json.load(file)
 
 
 
-dpg.create_context()
-dpg.create_viewport(title= "Test")
-dpg.setup_dearpygui()
+    dpg.create_context()
+    dpg.create_viewport(title= "Test")
+    dpg.setup_dearpygui()
 
 def link_cb(sender, app_data):
     input_pin = app_data[1]
@@ -51,15 +53,15 @@ def delink_cb(sender, app_data):
     dpg.delete_item(app_data)
 
 
-
-SIMPLE_NODES = {
-    "Number":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_double(width=80))],
-    "Integer":     [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_int(width=80))],
-    "Video Start": [(dpg.mvNode_Attr_Output, lambda: dpg.add_text("Video"))],
-    "Video End":   [(dpg.mvNode_Attr_Input,  lambda: dpg.add_text("Video"))],
-    "Audio Start": [(dpg.mvNode_Attr_Output, lambda: dpg.add_text("Audio"))],
-    "Audio End":   [(dpg.mvNode_Attr_Input,  lambda: dpg.add_text("Audio"))],
-}
+if __name__ == '__main__':
+    SIMPLE_NODES = {
+        "Number":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_double(width=80))],
+        "Integer":     [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_int(width=80))],
+        "Video Start": [(dpg.mvNode_Attr_Output, lambda: dpg.add_text("Video"))],
+        "Video End":   [(dpg.mvNode_Attr_Input,  lambda: dpg.add_text("Video"))],
+        "Audio Start": [(dpg.mvNode_Attr_Output, lambda: dpg.add_text("Audio"))],
+        "Audio End":   [(dpg.mvNode_Attr_Input,  lambda: dpg.add_text("Audio"))],
+    }
 
 def create_node(kind, pos):
     with dpg.node(label=kind, parent="NodeEditor", pos=pos) as node:
@@ -173,16 +175,57 @@ def opentextbox(sender, app_data, user_data):
 
         dpg.add_text(getDoc(user_data.split(".")[0].replace("fft_","fft.").replace("linalg_","linalg.").replace("special_","special.").replace("aten::","torch.")), wrap=480)
 
+def genStatement(node,VideoStart,AudioStart,pathrem):
+    curString=""
+    op = "torch.ops." + node.kind.replace("::", ".")
+    curString += op + "("
+    for iN in node.inNodes:
+        for line in iN.lines:
+            print(line)
+            print(line.argout.node)
+            val = "video" if line.argout.node == VideoStart else "audio" if line.argout.node == AudioStart else "v" + str(
+                line.argout.node)
+            if not val == pathrem:
+                if val == "video" or val == "audio":
+                    curString += line.argin.name + "= " + val + ", "
+                else:
+                    curString += line.argin.name + "= " + val + "_var_, "
+    curString += ")\n"
+    return curString
 
-
+def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioStart,nodeObjs,pathrem):
+    curString=""
+    nodeCounter: dict[Node, int] = {}
+    for node in importantNodes:
+        nodeCounter[node] = node.getOutCount()
+    for node in SafeNode:
+        # print(pnodes[node.id])
+        if "value" in pnodes[node.id]:  # could be done with Nodes, but this seems simpler
+            curString += "v" + str(node.id) + "_var_ =" + str(pnodes[node.id]["value"]) + "\n"
+        elif node.id in (VideoEnd, AudioEnd):
+            val = "video" if node.id == VideoEnd else "audio"
+            if not val == pathrem:
+                val += "=" + "v" + str(node.inNodes[0].lines[0].argout.node) + "_var_\n"
+                curString += val
+            pass
+            # curString += "v" + str(node.id) + "=" + node.kind.split(" ")[0] + "\n"
+        elif node.kind in funcs:
+            curString += "v" + str(node.id) + "_var_ =" +genStatement(node, VideoStart, AudioStart, pathrem)
+        for inNodei in node.getInNodes():
+            inNode = nodeObjs[inNodei.node]
+            nodeCounter[inNode] -= 1
+            if nodeCounter[inNode] == 0:
+                if inNode.id not in (VideoEnd,VideoStart,AudioEnd,AudioStart):
+                    val = "v" + str(inNode.id) + "_var_"
+                    curString += "del " + val + "\n"
+    return curString
 def run(sender, app_data, user_data):
     nodes = dpg.get_item_children(EDITOR, 1) or []
     links = dpg.get_item_children(EDITOR, 0) or []
     pnodes, plinks = parse(nodes,links)
     ven, aen=0,0
-    VideoEnd, AudioEnd = 0, 0
+    VideoEnd, AudioEnd,VideoStart,AudioStart = None,None,None,None
     nodeObjs: dict[int, Node] ={}
-    linkObjs=[]
     for index, node in enumerate(pnodes):
         if node["kind"] == "Video End":
             ven+=1
@@ -191,6 +234,12 @@ def run(sender, app_data, user_data):
         if node["kind"] == "Audio End":
             aen+=1
             AudioEnd = index
+            print(index,node)
+        if node["kind"] == "Video Start":
+            VideoStart = index
+            print(index,node)
+        if node["kind"] == "Audio Start":
+            AudioStart = index
             print(index,node)
         if funcs.get(node["kind"]):
             args=[]
@@ -265,25 +314,43 @@ def run(sender, app_data, user_data):
         outNodes = node.getOutNodes()
         for outNode in outNodes:
             # print(inNode)
-            node = nodeObjs[outNode.node]
-            nodeCounter[node] -= 1
-            if nodeCounter[node] == 0:
-                toDoNodes.append(node)
+            nxt = nodeObjs[outNode.node]
+            nodeCounter[nxt] -= 1
+            if nodeCounter[nxt] == 0:
+                toDoNodes.append(nxt)
     if (len(SafeNode) != len(importantNodes)):
         print("Loop Found")
     print(SafeNode)
-
-    nodeCounter: dict[Node, int] = {}
+    runstr = selPath(importantNodes, pnodes, SafeNode, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
+    print(runstr)
+    #As much as I absolutely hate it, it seems the simplest way to optimize single use is to edit the string code
+    vartable = {}
     for node in importantNodes:
-        nodeCounter[node] = node.getOutCount()
-    for node in SafeNode:
-        curString+=node.kind+"\n"
-        for inNodei in node.getInNodes():
-            inNode=nodeObjs[inNodei.node]
-            nodeCounter[inNode]-=1
-            if nodeCounter[inNode]==0:
-                curString+="del "+inNode.kind+"\n"
-    print(curString)
+        if node.getOutCount() == 1:
+            if node.id not in (VideoEnd, AudioEnd, AudioStart, VideoStart):
+                varnode = "v"+str(node.id)+"_var_"
+                vartable[varnode] = ""
+    runs = runstr.split("\n")
+    #Take advantage of the fact it is sorted
+
+    newrun = ""
+    for run in runs:
+        defed = run.split(" =",1)
+        if defed[0] in vartable:
+            vartable[defed[0]] = defed[1]
+            print(vartable)
+            continue
+        for consumed in vartable:
+            if "del" in run and consumed in run:
+                run = ""
+            else:
+                run=run.replace(consumed,vartable[consumed])
+        if run !="":
+            newrun+=run+"\n"
+    print("________")
+    print(newrun)
+    p = Process(target=applyFTT, args=("input.mp4","test.mp4",newrun))
+    p.start()
 
 
 
@@ -299,74 +366,74 @@ def run(sender, app_data, user_data):
 #{"nodes": [{"kind": "Audio Start", "pos": [490, 395]}, {"kind": "Audio End", "pos": [1022, 428]}, {"kind": "Integer", "pos": [491, 505], "value": 0}, {"kind": "aten::abs", "pos": [765, 327]}, {"kind": "aten::fft_irfft", "pos": [868, 328]}, {"kind": "aten::fft_rfft", "pos": [631, 325]}, {"kind": "Video End", "pos": [1021, 329]}, {"kind": "Video Start", "pos": [491, 321]}], "links": [[[4, 4], [1, 0]], [[0, 0], [5, 0]], [[2, 0], [4, 2]], [[2, 0], [5, 2]], [[4, 4], [6, 0]], [[7, 0], [5, 0]], [[3, 1], [4, 0]], [[5, 4], [3, 0]]]}
 #Need to turn this into a callable function, I need to have flexiblity on how to handle last node - eg ingnoring audio if we started on video
 
-
-with dpg.window(label="Main", tag="main"):
-    with dpg.table(header_row=False,resizable=True,policy=dpg.mvTable_SizingStretchProp):
-        dpg.add_table_column(init_width_or_weight=1.5)
-        dpg.add_table_column(init_width_or_weight=3)
-        dpg.add_table_column(init_width_or_weight=1)
-        with dpg.table_row():
-            with dpg.group():
-                dpg.add_text("Nodes")
-                dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="NodeSearch")
-                with dpg.child_window(height=400, resizable_y=True, border=True):
-                    with dpg.filter_set(tag="NodeSearch"):
-                        for func in funcs:
-
-                            r=funcs[func]["returns"][0]
-                            s=func+"("
-                            ma = len(funcs[func]["args"])-1
-                            for i, arg in enumerate(funcs[func]["args"]):
-                                s+=arg["name"]
-                                s+=": "
-                                s+=arg["type"]
-                                if not arg["required"] :
-                                    s+=" = " + str(arg["default"])
-                                if i!=ma:
-                                    s+=", "
-
-                            s+=") -> " +r
-                            color = (255,255,255)
-                            if r=="Tensor":
-                                color =  (255,127,255)
-                            if r=="bool":
-                                color =  (127,127,255)
-                            with dpg.group(filter_key=f"{func} {s} {r}",horizontal=True):
-                                a=dpg.add_text(f"{func}",color=color)
-                                b=dpg.add_button(label="V",callback=opentextbox,user_data=func)
-                                with dpg.tooltip(b):
-                                    dpg.add_text("Attempt to view documentation")
-                                with dpg.tooltip(a):
-                                    dpg.add_text(s)
-                                with dpg.drag_payload(parent=a, drag_data=func, payload_type="item"):
-                                    dpg.add_text(func,color=color)
-                dpg.add_text("Variables")
-                dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="VarSearch")
-                with dpg.child_window(height=-1,border=True):
-                    with dpg.filter_set(tag="VarSearch"):
-                        for stri in ["Number", "Integer", "Video Start", "Video End", "Audio Start", "Audio End"]:
-                            with dpg.group(filter_key=stri):
-                                a=dpg.add_text(stri)
-                                with dpg.drag_payload(parent=a, drag_data=stri, payload_type="item"):
-                                    a=dpg.add_text(stri,color=(127,127,255))
-
-
-            with dpg.child_window(tag="NodeEditorOuter",drop_callback=drop_cb,payload_type="item"):
-                with dpg.node_editor(tag="NodeEditor",minimap=True,
-                    callback=link_cb,
-                    delink_callback=delink_cb):
-                    pass
-            with dpg.child_window():
+if __name__ == '__main__':
+    with dpg.window(label="Main", tag="main"):
+        with dpg.table(header_row=False,resizable=True,policy=dpg.mvTable_SizingStretchProp):
+            dpg.add_table_column(init_width_or_weight=1.5)
+            dpg.add_table_column(init_width_or_weight=3)
+            dpg.add_table_column(init_width_or_weight=1)
+            with dpg.table_row():
                 with dpg.group():
-                    with dpg.child_window(height=200, resizable_y=True, border=True):
-                        dpg.add_text("Save/load")
-                        dpg.add_input_text(label="Name", tag="SaveName")
-                        dpg.add_button(label="Save", callback=save_selected)
-                        dpg.add_separator()
-                        with dpg.group(tag="SavedList"):
-                            pass
-                    with dpg.child_window(border=True):
-                        dpg.add_button(label="Run",callback=run)
+                    dpg.add_text("Nodes")
+                    dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="NodeSearch")
+                    with dpg.child_window(height=400, resizable_y=True, border=True):
+                        with dpg.filter_set(tag="NodeSearch"):
+                            for func in funcs:
+
+                                r=funcs[func]["returns"][0]
+                                s=func+"("
+                                ma = len(funcs[func]["args"])-1
+                                for i, arg in enumerate(funcs[func]["args"]):
+                                    s+=arg["name"]
+                                    s+=": "
+                                    s+=arg["type"]
+                                    if not arg["required"] :
+                                        s+=" = " + str(arg["default"])
+                                    if i!=ma:
+                                        s+=", "
+
+                                s+=") -> " +r
+                                color = (255,255,255)
+                                if r=="Tensor":
+                                    color =  (255,127,255)
+                                if r=="bool":
+                                    color =  (127,127,255)
+                                with dpg.group(filter_key=f"{func} {s} {r}",horizontal=True):
+                                    a=dpg.add_text(f"{func}",color=color)
+                                    b=dpg.add_button(label="V",callback=opentextbox,user_data=func)
+                                    with dpg.tooltip(b):
+                                        dpg.add_text("Attempt to view documentation")
+                                    with dpg.tooltip(a):
+                                        dpg.add_text(s)
+                                    with dpg.drag_payload(parent=a, drag_data=func, payload_type="item"):
+                                        dpg.add_text(func,color=color)
+                    dpg.add_text("Variables")
+                    dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="VarSearch")
+                    with dpg.child_window(height=-1,border=True):
+                        with dpg.filter_set(tag="VarSearch"):
+                            for stri in ["Number", "Integer", "Video Start", "Video End", "Audio Start", "Audio End"]:
+                                with dpg.group(filter_key=stri):
+                                    a=dpg.add_text(stri)
+                                    with dpg.drag_payload(parent=a, drag_data=stri, payload_type="item"):
+                                        a=dpg.add_text(stri,color=(127,127,255))
+
+
+                with dpg.child_window(tag="NodeEditorOuter",drop_callback=drop_cb,payload_type="item"):
+                    with dpg.node_editor(tag="NodeEditor",minimap=True,
+                        callback=link_cb,
+                        delink_callback=delink_cb):
+                        pass
+                with dpg.child_window():
+                    with dpg.group():
+                        with dpg.child_window(height=200, resizable_y=True, border=True):
+                            dpg.add_text("Save/load")
+                            dpg.add_input_text(label="Name", tag="SaveName")
+                            dpg.add_button(label="Save", callback=save_selected)
+                            dpg.add_separator()
+                            with dpg.group(tag="SavedList"):
+                                pass
+                        with dpg.child_window(border=True):
+                            dpg.add_button(label="Run",callback=run)
 
 
 
@@ -382,16 +449,16 @@ def delete_selected(sender=None, app_data=None):
             if cfg["attr_1"] in attrs or cfg["attr_2"] in attrs:
                 dpg.delete_item(link)
         dpg.delete_item(node)
+if __name__ == '__main__':
+    with dpg.handler_registry():
+        dpg.add_key_press_handler(dpg.mvKey_Delete, callback=delete_selected)
 
-with dpg.handler_registry():
-    dpg.add_key_press_handler(dpg.mvKey_Delete, callback=delete_selected)
+    dpg.show_viewport()
+    dpg.set_primary_window("main",True)
+    def on_load():
+        refresh_saved()
 
-dpg.show_viewport()
-dpg.set_primary_window("main",True)
-def on_load():
-    refresh_saved()
-
-dpg.set_frame_callback(3, callback=on_load)
-dpg.start_dearpygui()
-dpg.destroy_context()
+    dpg.set_frame_callback(3, callback=on_load)
+    dpg.start_dearpygui()
+    dpg.destroy_context()
 
