@@ -214,9 +214,7 @@ def applyFTT(input_path, output_path, runString):
     stacktofile(encoded_tensors, output_path)
     print(a-time.time())
 if __name__ == '__main__':
-    str='''v2=0
-v5=torch.ops.aten.fft_rfft(self= video, dim= v2, )
-v3=torch.ops.aten.abs(self= v5, )
-v4=torch.ops.aten.fft_irfft(self= v3, dim= v2, )
+    strn='''v2=0
+v4=torch.ops.aten.fft_irfft(n=1677,self= torch.ops.aten.abs(self= torch.ops.aten.fft_rfft(n=1677,self= video, dim= v2, ), ), dim= v2, )
 video=v4'''
-    applyFTT("input.mp4", "test.mp4", str)
+    applyFTT("input.mp4", "test.mp4", strn)

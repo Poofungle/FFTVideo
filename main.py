@@ -159,9 +159,9 @@ def applyFTT(input_path, output_path):
         #b=256
         #video = torch.ops.aten.abs_(self=torch.ops.aten.fmod.Scalar(self=torch.ops.aten.fft_irfft(self=torch.ops.aten.abs(self=torch.ops.aten.fft_rfft(self=video,dim=a)),dim=a),other=b))
         video = torch.fft.rfft(video, dim=0)
-        video = torch.abs(video)
-        video = torch.fft.irfft(video, dim=0, n=frame_count)
-
+        dim = 3
+        video = torch.stack((video.real, video.imag), dim=dim + 1).flatten(start_dim=dim, end_dim=dim + 1)
+        video = torch.fft.irfft(video, dim=0)
         #video = torch.abs_(video)
         #video = torch.floor(video%256)
         video = video.clamp_(0, 255)

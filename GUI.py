@@ -11,7 +11,7 @@ from operator import attrgetter
 from pathlib import Path
 
 from GraphStuff import *
-from mainWithRunStrRewrite import applyFTT
+from mainStrFast import applyFTT
 if __name__ == '__main__':
     SAVE_DIR = Path("saves")
     SAVE_DIR.mkdir(exist_ok=True)
@@ -181,8 +181,8 @@ def genStatement(node,VideoStart,AudioStart,pathrem):
     curString += op + "("
     for iN in node.inNodes:
         for line in iN.lines:
-            print(line)
-            print(line.argout.node)
+            #print(line)
+            #print(line.argout.node)
             val = "video" if line.argout.node == VideoStart else "audio" if line.argout.node == AudioStart else "v" + str(
                 line.argout.node)
             if not val == pathrem:
@@ -205,7 +205,11 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
         elif node.id in (VideoEnd, AudioEnd):
             val = "video" if node.id == VideoEnd else "audio"
             if not val == pathrem:
-                val += "=" + "v" + str(node.inNodes[0].lines[0].argout.node) + "_var_\n"
+                if node.inNodes[0].lines[0].argout.node in (VideoStart,AudioStart):
+                    val2 = "video" if node.inNodes[0].lines[0].argout.node == VideoStart else "audio"
+                    val += "=" + val2
+                else:
+                    val += "=" + "v" + str(node.inNodes[0].lines[0].argout.node) + "_var_\n"
                 curString += val
             pass
             # curString += "v" + str(node.id) + "=" + node.kind.split(" ")[0] + "\n"
@@ -219,6 +223,7 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
                     val = "v" + str(inNode.id) + "_var_"
                     curString += "del " + val + "\n"
     return curString
+
 def run(sender, app_data, user_data):
     nodes = dpg.get_item_children(EDITOR, 1) or []
     links = dpg.get_item_children(EDITOR, 0) or []
@@ -321,51 +326,15 @@ def run(sender, app_data, user_data):
     if (len(SafeNode) != len(importantNodes)):
         print("Loop Found")
     print(SafeNode)
-    runstr = selPath(importantNodes, pnodes, SafeNode, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
-    print(runstr)
-    #As much as I absolutely hate it, it seems the simplest way to optimize single use is to edit the string code
-    vartable = {}
-    for node in importantNodes:
-        if node.getOutCount() == 1:
-            if node.id not in (VideoEnd, AudioEnd, AudioStart, VideoStart):
-                varnode = "v"+str(node.id)+"_var_"
-                vartable[varnode] = ""
-    runs = runstr.split("\n")
-    #Take advantage of the fact it is sorted
 
-    newrun = ""
-    for run in runs:
-        defed = run.split(" =",1)
-        if defed[0] in vartable:
-            vartable[defed[0]] = defed[1]
-            print(vartable)
-            continue
-        for consumed in vartable:
-            if "del" in run and consumed in run:
-                run = ""
-            else:
-                run=run.replace(consumed,vartable[consumed])
-        if run !="":
-            newrun+=run+"\n"
-    print("________")
-    print(newrun)
-    p = Process(target=applyFTT, args=("input.mp4","test.mp4",newrun))
+    runstrV = selPath(importantNodes, pnodes, SafeNode, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
+    runstrA = selPath(importantNodes, pnodes, SafeNode, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "video")
+    print(runstrV)
+    print("!________!")
+    print(runstrA)
+    #return
+    p = Process(target=applyFTT, args=("input.mp4","test.mp4",runstrV))
     p.start()
-
-
-
-    #print(nodeObjs)
-
-
-
-        #arg = Argument()
-
-
-
-
-#{"nodes": [{"kind": "Audio Start", "pos": [490, 395]}, {"kind": "Audio End", "pos": [1022, 428]}, {"kind": "Integer", "pos": [491, 505], "value": 0}, {"kind": "aten::abs", "pos": [765, 327]}, {"kind": "aten::fft_irfft", "pos": [868, 328]}, {"kind": "aten::fft_rfft", "pos": [631, 325]}, {"kind": "Video End", "pos": [1021, 329]}, {"kind": "Video Start", "pos": [491, 321]}], "links": [[[4, 4], [1, 0]], [[0, 0], [5, 0]], [[2, 0], [4, 2]], [[2, 0], [5, 2]], [[4, 4], [6, 0]], [[7, 0], [5, 0]], [[3, 1], [4, 0]], [[5, 4], [3, 0]]]}
-#Need to turn this into a callable function, I need to have flexiblity on how to handle last node - eg ingnoring audio if we started on video
-
 if __name__ == '__main__':
     with dpg.window(label="Main", tag="main"):
         with dpg.table(header_row=False,resizable=True,policy=dpg.mvTable_SizingStretchProp):
