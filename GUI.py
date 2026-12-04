@@ -11,12 +11,19 @@ from operator import attrgetter
 from pathlib import Path
 
 from GraphStuff import *
-from mainStrFast import applyFTT
+from mainStrFastSizeChange import applyFTT
+
+
+#This may need a full rewrite...
+#That would make the next one a rewrite of a rewrite of a rewrite...
+#                                       (GUI and speed)  (From java->python)
+
+
 if __name__ == '__main__':
     SAVE_DIR = Path("saves")
     SAVE_DIR.mkdir(exist_ok=True)
-
     EDITOR = "NodeEditor"
+
     def get_object_from_path(dotted_path: str):
       parts = dotted_path.split(".")
       obj = importlib.import_module(parts[0])
@@ -37,6 +44,9 @@ if __name__ == '__main__':
     dpg.create_viewport(title= "Test")
     dpg.setup_dearpygui()
 
+
+
+#Possible future goals: live type enforcing, bug prevention
 def link_cb(sender, app_data):
     input_pin = app_data[1]
     links = dpg.get_item_children(sender, slot=0) or []
@@ -53,9 +63,20 @@ def delink_cb(sender, app_data):
     dpg.delete_item(app_data)
 
 
+def inLinePython():
+    with dpg.child_window(resizable_x=True,resizable_y=True,width=100,height=30):
+        dpg.add_input_text(
+            multiline=True,
+            width=-1,
+            height=-1,
+            tab_input=True
+        )
 if __name__ == '__main__':
+
     SIMPLE_NODES = {
         "Number":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_double(width=80))],
+        "List":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_text(width=80,hint="[0,1,2]"))],
+        "Python":      [(dpg.mvNode_Attr_Output, inLinePython)],
         "Integer":     [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_int(width=80))],
         "Video Start": [(dpg.mvNode_Attr_Output, lambda: dpg.add_text("Video"))],
         "Video End":   [(dpg.mvNode_Attr_Input,  lambda: dpg.add_text("Video"))],
@@ -93,8 +114,11 @@ def parse(nodes,links):
             attlookup[att] = (nodeindex, attindex)
         kind = dpg.get_item_label(node)
         saved_node = {"kind": kind, "pos": dpg.get_item_pos(node)}
-        if kind in ("Number", "Integer"):
+        if kind in ("Number", "Integer","List"):
             widget = dpg.get_item_children(atts[0], 1)[0]
+            saved_node["value"] = dpg.get_value(widget)
+        if kind == "Python":
+            widget = dpg.get_item_children(dpg.get_item_children(atts[0], 1)[0],1)[0]
             saved_node["value"] = dpg.get_value(widget)
         saved_nodes.append(saved_node)
     saved_links = []
@@ -126,24 +150,27 @@ def load_saved(file, pos):
         nodePos = (nodeEntry["pos"][0]-min_x+pos[0], nodeEntry["pos"][1]-min_y+pos[1])
         kind = nodeEntry["kind"]
         node=create_node(kind, nodePos)
-        if kind in ("Number", "Integer") and "value" in nodeEntry:
+        if kind in ("Number", "Integer", "List") and "value" in nodeEntry:
             att = dpg.get_item_children(node,1)[0]
             dpg.set_value(dpg.get_item_children(att, 1)[0],nodeEntry["value"])
+        if kind == "Python":
+            att = dpg.get_item_children(dpg.get_item_children(node, 1)[0],1)[0]
+            dpg.set_value(dpg.get_item_children(att, 1)[0], nodeEntry["value"])
         nodes.append(node)
     for linkEntry in data["links"]:
         attA = dpg.get_item_children(nodes[linkEntry[0][0]], 1)[linkEntry[0][1]]
         attB = dpg.get_item_children(nodes[linkEntry[1][0]], 1)[linkEntry[1][1]]
         dpg.add_node_link(attA,attB,parent=EDITOR)
 
-
+#Works well, however the "fallback" is the first one triggered, a more robust option would be good.
 def drop_cb(sender, app_data, user_data):
     mx, my = dpg.get_mouse_pos(local=False)
-    ex, ey = dpg.get_item_rect_min("NodeEditor")  # fallback: unpanned origin
+    ex, ey = dpg.get_item_rect_min("NodeEditor")
     for node in dpg.get_item_children("NodeEditor", 1) or []:
-        sx, sy = dpg.get_item_rect_min(node)  # node's screen position
-        gx, gy = dpg.get_item_pos(node)  # node's grid position
-        if sx or sy:  # skip nodes not yet rendered
-            ex, ey = sx - gx, sy - gy  # screen position of the grid origin
+        sx, sy = dpg.get_item_rect_min(node)
+        gx, gy = dpg.get_item_pos(node)
+        if sx or sy:
+            ex, ey = sx - gx, sy - gy
             break
     pos = [mx - ex, my - ey]
     if app_data.startswith("(LoadSave)"):
@@ -158,7 +185,9 @@ def refresh_saved():
     for f in sorted(SAVE_DIR.glob("*.json")):
         with dpg.group(parent="SavedList",horizontal=True):
             t = dpg.add_text(f.stem, color=(127, 255, 127))
-            dpg.add_button(label="D",callback=delSav,user_data=f)
+            b=dpg.add_button(label="D", callback=delSav, user_data=f)
+            with dpg.tooltip(parent=b):
+                dpg.add_text("delete")
             with dpg.drag_payload(parent=t, drag_data="(LoadSave)" + f.stem, payload_type="item"):
                 dpg.add_text(f.stem, color=(127, 255, 127))
 
@@ -166,13 +195,7 @@ def callback(sender, app_data, user_data):
     dpg.set_value(user_data, app_data)
 
 def opentextbox(sender, app_data, user_data):
-    with dpg.window(
-            label="Doc String",
-            width=500,
-            height=400,
-            on_close=lambda s: dpg.delete_item(s),  # Frees memory when closed
-    ):
-
+    with dpg.window(label="Doc String",width=500,height=400,on_close=lambda s: dpg.delete_item(s)):
         dpg.add_text(getDoc(user_data.split(".")[0].replace("fft_","fft.").replace("linalg_","linalg.").replace("special_","special.").replace("aten::","torch.")), wrap=480)
 
 def genStatement(node,VideoStart,AudioStart,pathrem):
@@ -224,40 +247,84 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
                     curString += "del " + val + "\n"
     return curString
 
+def getImportantNodes(toDoNodes,nodeObjs):
+    importantNodes:list[Node]=[]
+    while len(toDoNodes) > 0:
+        node = toDoNodes.pop()
+        inArgs = node.inNodes
+        for inArg in inArgs:
+            for line in inArg.lines:
+                newnode = nodeObjs[line.argout.node]
+                if newnode not in importantNodes and newnode not in toDoNodes:
+                    toDoNodes.append(newnode)
+            # print(toDoNodes)
+        importantNodes.append(node)
+    return importantNodes
+
+def orderNodes(importantNodes,nodeObjs):
+    nodeCounter: dict[Node, int] = {}
+    for node in importantNodes:
+        nodeCounter[node] = node.getInCount()
+    toDoNodes = [node for node, deg in nodeCounter.items() if deg == 0]
+    SafeNode = []
+    while toDoNodes:
+        node = toDoNodes.pop()
+        SafeNode.append(node)
+        outNodes = node.getOutNodes()
+        for outNode in outNodes:
+            nxt = nodeObjs[outNode.node]
+            if nxt in nodeCounter:
+                nodeCounter[nxt] -= 1
+                if nodeCounter[nxt] == 0:
+                    toDoNodes.append(nxt)
+            else:
+                print("Skipped",nxt)
+
+    if (len(SafeNode) != len(importantNodes)):
+        print("Loop Found")
+        return []
+    return SafeNode
+
 def run(sender, app_data, user_data):
+    input_path=dpg.get_value("File Input")
+    out_path=dpg.get_value("File Out")
+    if not(input_path and out_path):
+        return
     nodes = dpg.get_item_children(EDITOR, 1) or []
     links = dpg.get_item_children(EDITOR, 0) or []
     pnodes, plinks = parse(nodes,links)
-    ven, aen=0,0
+    ven, aen,asn,vsn=0,0,0,0
     VideoEnd, AudioEnd,VideoStart,AudioStart = None,None,None,None
     nodeObjs: dict[int, Node] ={}
     for index, node in enumerate(pnodes):
         if node["kind"] == "Video End":
             ven+=1
             VideoEnd = index
-            print(index,node)
+            #print(index,node)
         if node["kind"] == "Audio End":
             aen+=1
             AudioEnd = index
-            print(index,node)
+            #print(index,node)
         if node["kind"] == "Video Start":
+            vsn+=1
             VideoStart = index
-            print(index,node)
+            #print(index,node)
         if node["kind"] == "Audio Start":
+            asn+=1
             AudioStart = index
-            print(index,node)
+            #print(index,node)
         if funcs.get(node["kind"]):
             args=[]
             for arg in funcs[node["kind"]]["args"]:
                 args.append(NodeIn(arg["name"],arg["type"],index))
-                print(arg)
+                #print(arg)
             rets = []
             for ret in funcs[node["kind"]]["returns"]:
                 rets.append(NodeOut(ret,index))
             nodeObjs[index] = Node(node["kind"], args, rets,index)
         else:
             kind = node["kind"]
-            if kind in ("Number", "Integer"):
+            if kind in ("Number", "Integer","Python","List"):
                 args=[]
                 out = [NodeOut("Num",index,value=node["value"])]
             elif kind in ("Video End", "Audio End"):
@@ -269,14 +336,14 @@ def run(sender, app_data, user_data):
             else:
                 args = []
                 out = []
-                print(node["kind"])
+                #print(node["kind"])
             nodeObjs[index] = Node(kind, args, out, index)
 
-    if ven > 1 or aen > 1:
-        raise ValueError("Must only be one Video End or Audio End")
+    if not (vsn==1 and asn==1 and ven==1 and aen==1):
+        raise ValueError("Must be one and only one of each of the following: Video End, Audio End, Video Start, Audio Start")
 
     for index, ((n1,a1), (n2,a2)) in enumerate(plinks):
-        print((n1,a1, n2,a2))
+        #print((n1,a1, n2,a2))
         node1 = nodeObjs[n1]
         node2 = nodeObjs[n2]
         arg1=node1.getarg(a1)
@@ -285,57 +352,56 @@ def run(sender, app_data, user_data):
             linkObj = Line(arg2,arg1)
         else:
             linkObj = Line(arg1, arg2)
-        print(linkObj)
+        #print(linkObj)
     #print(nodeObjs[nodeObjs[VideoEnd].inNodes[0].lines[0].argout.node].getInCount())
     #Culling nodes
-    importantNodes:list[Node]=[]
-    toDoNodes: list[Node]=[nodeObjs[VideoEnd],nodeObjs[AudioEnd]]
-    while len(toDoNodes)>0:
-        node=toDoNodes.pop()
-        inArgs=node.inNodes
-        for inArg in inArgs:
-            for line in inArg.lines:
-                newnode = nodeObjs[line.argout.node]
-                if newnode not in importantNodes and newnode not in toDoNodes:
-                    toDoNodes.append(newnode)
-            #print(toDoNodes)
-        importantNodes.append(node)
-    for node in importantNodes:
+
+    importantNodesV = getImportantNodes([nodeObjs[VideoEnd]],nodeObjs)
+    importantNodesA = getImportantNodes([nodeObjs[AudioEnd]],nodeObjs)
+    print("(Important Nodes V)")
+    for node in importantNodesV:
+        print(node)
+    print("________")
+    print("(Important Nodes A)")
+    for node in importantNodesA:
         print(node)
     #print([nodeObjs[a.node] for a in nodeObjs[VideoEnd].getInNodes()])
+    SafeNodeV = orderNodes(importantNodesV,nodeObjs)
+    SafeNodeA = orderNodes(importantNodesA,nodeObjs)
 
+    print("______---------____")
+    print("(Safe Nodes V)")
 
+    print(SafeNodeV)
     print("________")
-    nodeCounter: dict[Node, int] = {}
-    for node in importantNodes:
-        nodeCounter[node] = node.getInCount()
-    toDoNodes= deque([node for node, deg in nodeCounter.items() if deg == 0])
-    SafeNode = []
-    curString = ""
-    while toDoNodes:
+    print("(Safe Nodes A)")
 
-        node = toDoNodes.popleft()
-        SafeNode.append(node)
-        outNodes = node.getOutNodes()
-        for outNode in outNodes:
-            # print(inNode)
-            nxt = nodeObjs[outNode.node]
-            nodeCounter[nxt] -= 1
-            if nodeCounter[nxt] == 0:
-                toDoNodes.append(nxt)
-    if (len(SafeNode) != len(importantNodes)):
-        print("Loop Found")
-    print(SafeNode)
+    print(SafeNodeA)
+    print("________")
 
-    runstrV = selPath(importantNodes, pnodes, SafeNode, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
-    runstrA = selPath(importantNodes, pnodes, SafeNode, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "video")
+    runstrV = selPath(importantNodesV, pnodes, SafeNodeV, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
+    runstrA = selPath(importantNodesA, pnodes, SafeNodeA, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "video")
     print(runstrV)
     print("!________!")
     print(runstrA)
     #return
-    p = Process(target=applyFTT, args=("input.mp4","test.mp4",runstrV))
+    p = Process(target=applyFTT, args=(input_path,out_path,runstrV,runstrA))
     p.start()
 if __name__ == '__main__':
+    def filesel(sender, app_data, user_data):
+        print("Sender: ", sender)
+        print("App Data: ", app_data)
+        dpg.set_value("File Input", list(app_data["selections"].values())[0])
+
+
+    video_exts = [".mp4", ".mov", ".mkv", ".webm", ".avi", ".flv"]
+    with dpg.file_dialog(directory_selector=False, show=False,file_count=1, callback=filesel, id="file_dialog_id", width=700,
+                         height=400):
+        dpg.add_file_extension(".*")
+        dpg.add_file_extension("", color=(195, 203, 208, 255))
+        for ext in video_exts:
+            dpg.add_file_extension(ext, color=(0, 255, 0, 255), custom_text="[Detected Video]")
+
     with dpg.window(label="Main", tag="main"):
         with dpg.table(header_row=False,resizable=True,policy=dpg.mvTable_SizingStretchProp):
             dpg.add_table_column(init_width_or_weight=1.5)
@@ -380,7 +446,7 @@ if __name__ == '__main__':
                     dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="VarSearch")
                     with dpg.child_window(height=-1,border=True):
                         with dpg.filter_set(tag="VarSearch"):
-                            for stri in ["Number", "Integer", "Video Start", "Video End", "Audio Start", "Audio End"]:
+                            for stri in ["Python","List","Number", "Integer", "Video Start", "Video End", "Audio Start", "Audio End"]:
                                 with dpg.group(filter_key=stri):
                                     a=dpg.add_text(stri)
                                     with dpg.drag_payload(parent=a, drag_data=stri, payload_type="item"):
@@ -402,6 +468,11 @@ if __name__ == '__main__':
                             with dpg.group(tag="SavedList"):
                                 pass
                         with dpg.child_window(border=True):
+                            dpg.add_text("Settings/Run")
+                            with dpg.group(horizontal=True):
+                                dpg.add_input_text(tag="File Input",hint="input",width=-100)
+                                dpg.add_button(label="Select Input",width=100,callback=lambda: dpg.show_item("file_dialog_id"))
+                            dpg.add_input_text(tag="File Out",hint="output filename")
                             dpg.add_button(label="Run",callback=run)
 
 
@@ -413,7 +484,7 @@ def delete_selected(sender=None, app_data=None):
         dpg.delete_item(link)
     for node in dpg.get_selected_nodes(EDITOR):
         attrs = set(dpg.get_item_children(node, 1))
-        for link in dpg.get_item_children(EDITOR, 0):  # slot 0 = links
+        for link in dpg.get_item_children(EDITOR, 0):
             cfg = dpg.get_item_configuration(link)
             if cfg["attr_1"] in attrs or cfg["attr_2"] in attrs:
                 dpg.delete_item(link)

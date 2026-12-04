@@ -1,17 +1,18 @@
 import math
+import os
 import subprocess
 import tempfile
 import time
 
 import numpy as np
 import torch
-from torchcodec.decoders import VideoDecoder, set_cuda_backend
-from torchcodec.encoders import VideoEncoder
+from torchcodec.decoders import VideoDecoder, set_cuda_backend, AudioDecoder
+from torchcodec.encoders import VideoEncoder, AudioEncoder
 import static_ffmpeg
 
 ffmpeg, ffprobe = static_ffmpeg.run.get_or_fetch_platform_executables_else_raise()
 print("FFmpeg:", ffmpeg)
-def stacktofile(encoded_tensors, out_path, chunk=16, device="cuda", fps=None):
+def stacktofile(encoded_tensors, out_path, audio,chunk=16, device="cuda", fps=None):
     decoders = [VideoDecoder(t, device=device) for t in encoded_tensors]
 
     n_frames = min(len(d) for d in decoders)
@@ -25,21 +26,26 @@ def stacktofile(encoded_tensors, out_path, chunk=16, device="cuda", fps=None):
         "-f", "rawvideo", "-pix_fmt", "rgb24",
         "-s", f"{W}x{H}", "-r", str(fps),
         "-i", "pipe:0",
+        "-i", audio[0],
+        "-map", "0:v",
+        "-map", "1:a",
+        "-c:a", "aac", "-b:a", "192k",
         "-threads", "4",
         #"-crf", "0",
         "-c:v", "h264_nvenc", "-preset", "p7",
-        "-rc", "vbr", "-cq", "19", "-b:v", "0",  # NEW: explicit quality target
         "-pix_fmt", "yuv420p",
+        "-rc", "vbr", "-cq", "19", "-b:v", "0",#This CQ should become an arg later but that's not priority yet
+        "-movflags", "+faststart",
         out_path,
     ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)  # stderr inherited -> no pipe deadlock
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
     try:
         for start in range(0, n_frames, chunk):
             stop = min(start + chunk, n_frames)
-            parts = [d.get_frames_in_range(start, stop).data for d in decoders]  # each (t, C, h, w)
-            stacked = torch.cat(parts, dim=2)                 # stack along height -> (t, C, H, W)
-            frames = stacked.permute(0, 2, 3, 1).cpu()  # (t, H, W, C) for rgb24
+            parts = [d.get_frames_in_range(start, stop).data for d in decoders]
+            stacked = torch.cat(parts, dim=2) #Possibly make this an arg
+            frames = stacked.permute(0, 2, 3, 1).cpu()
             proc.stdin.write(frames.numpy())
             del parts, stacked, frames
         proc.stdin.close()
@@ -47,7 +53,11 @@ def stacktofile(encoded_tensors, out_path, chunk=16, device="cuda", fps=None):
             raise RuntimeError("ffmpeg failed")
     except BaseException:
         proc.kill()
+        os.remove(audio[0])
         raise
+    os.remove(audio[0])
+
+
 
 
 
@@ -55,9 +65,10 @@ def stacktofile(encoded_tensors, out_path, chunk=16, device="cuda", fps=None):
 
 @torch.inference_mode()
 @set_cuda_backend("ffmpeg")
-def applyFTT(input_path, output_path, runString, gpu_fraction=0.8, gpu_prop_for_stor=0.65, extrarowspace = 3,
+def applyFTT(input_path, output_path, runStringV,runStringA, gpu_fraction=0.8, gpu_prop_for_stor=0.65, extrarowspace = 3,
              decode_chunk=32, inter_qp=14):
-    compiled = compile(runString, "<node_graph>", "exec")
+    compiledV = compile(runStringV, "<node_graph>", "exec")
+    compiledA = compile(runStringA, "<node_graph>", "exec")
     DEVICE = torch.device("cuda")
     print("Opening video...")
     decoder = VideoDecoder(input_path,device=DEVICE)
@@ -89,7 +100,7 @@ def applyFTT(input_path, output_path, runString, gpu_fraction=0.8, gpu_prop_for_
 
     print("Finding GPU tile size...")
 
-    free_gpu_memory, _ = torch.cuda.mem_get_info()  # CHANGED: free, not total
+    free_gpu_memory, _ = torch.cuda.mem_get_info()
     budget = free_gpu_memory * gpu_fraction
     row_bytes = channels * video_width * frame_count
     rowsinstrip = int((budget * gpu_prop_for_stor) // row_bytes)
@@ -142,10 +153,10 @@ def applyFTT(input_path, output_path, runString, gpu_fraction=0.8, gpu_prop_for_
                 "torch": torch,
                 "video": video[:, :, r0:r1, :video_width].float()
             }
-            exec(compiled, scope, scope)
+            exec(compiledV, scope, scope)
             out = scope["video"]
             del scope
-            out.clamp_(0, 255).round_().to(torch.uint8)
+            out=out.clamp_(0, 255).round_().to(torch.uint8)
             video[:, :, r0:r1, :video_width] = out[:, :, :r1-r0, :video_width]
             del out
         torch.cuda.synchronize()
@@ -162,8 +173,8 @@ def applyFTT(input_path, output_path, runString, gpu_fraction=0.8, gpu_prop_for_
         encoded_tensors.append(encoder.to_tensor(
             format="mp4",
             codec="h264_nvenc",
-            preset="p4",  # CHANGED: p7 -> p4 for the intermediate
-            extra_options={"rc": 0, "qp": inter_qp},  # NEW: high-quality intermediate
+            preset="p4",
+            extra_options={"rc": 0, "qp": inter_qp},
         ))
         del encoder, video
         torch.cuda.synchronize()
@@ -173,24 +184,40 @@ def applyFTT(input_path, output_path, runString, gpu_fraction=0.8, gpu_prop_for_
 
     torch.cuda.synchronize()
     print(az-time.time())
+
+    print("Processing Audio...")
+    decoder = AudioDecoder(input_path)
+    audio = decoder.get_all_samples()
+    sr = audio.sample_rate
+    audio=audio.data.to(DEVICE)
+    if audio.dim()>1:
+        audio=audio.movedim(1,0)
+    scope = {
+        "torch": torch,
+        "audio": audio
+    }
+    exec(compiledA, scope, scope)
+    audio = scope["audio"]
+    if audio.dim()>1:
+        audio=audio.movedim(1,0)
+    del scope
+    audio = audio.to("cpu")
+    with tempfile.NamedTemporaryFile(suffix=".flac", delete=False) as f:
+        audio_path = f.name
+        AudioEncoder(audio, sample_rate=sr).to_file(f.name)
+        print(audio_path)
+
+    audio = (audio_path, sr)
     print("Writing to file...")
-    stacktofile(encoded_tensors, output_path)
+    stacktofile(encoded_tensors, output_path,audio)
     torch.cuda.synchronize()
     print(az-time.time())
 if __name__ == '__main__':
     strn='''v2_var_ =0
 v8_var_ =255
 v10_var_ =torch.ops.aten.size.int(self= video, dim= v2_var_, )
-v5_var_ =torch.ops.aten.fft_rfft(self= video, n= v10_var_, dim= v2_var_, )
-v3_var_ =torch.ops.aten.abs(self= v5_var_, )
-del v5_var_
-v4_var_ =torch.ops.aten.fft_irfft(self= v3_var_, n= v10_var_, dim= v2_var_, )
-del v3_var_
+v9_var_ =torch.ops.aten.fmod.Scalar(self= torch.ops.aten.fft_irfft(self= torch.ops.aten.abs(self= torch.ops.aten.fft_rfft(self= video, n= v10_var_, dim= v2_var_, ), ), n= v10_var_, dim= v2_var_, ), other= v8_var_, )
 del v10_var_
-del v2_var_
-v9_var_ =torch.ops.aten.fmod.Scalar(self= v4_var_, other= v8_var_, )
-del v4_var_
-del v8_var_
 video=v9_var_
 del v9_var_'''
-    applyFTT("input.mp4", "test.mp4", strn)
+    applyFTT("input.mp4", "test.mp4", strn,"audio=audio")

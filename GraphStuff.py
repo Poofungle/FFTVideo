@@ -1,5 +1,3 @@
-#This is making me go insane..
-
 class NodeIn():
     def __init__(self, name, type,nodeid:int,lines:list[Line] = None):
         self.name = name

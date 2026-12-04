@@ -5,8 +5,8 @@ import torch
 #x=torch.ops.aten.fft_fft(n=8,self=x)  # schema "aten::fft_fft"
 
 #print(x)
-import torch
 
+import torch
 schemas = torch._C._jit_get_all_schemas()
 
 parsed_ops = {}
