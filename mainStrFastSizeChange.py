@@ -3,7 +3,7 @@ import os
 import subprocess
 import tempfile
 import time
-
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 import numpy as np
 import torch
 from torchcodec.decoders import VideoDecoder, set_cuda_backend, AudioDecoder
@@ -12,6 +12,7 @@ import static_ffmpeg
 
 ffmpeg, ffprobe = static_ffmpeg.run.get_or_fetch_platform_executables_else_raise()
 print("FFmpeg:", ffmpeg)
+
 def stacktofile(encoded_tensors, out_path, audio,chunk=16, device="cuda", fps=None):
     decoders = [VideoDecoder(t, device=device) for t in encoded_tensors]
 
@@ -101,11 +102,11 @@ def applyFTT(input_path, output_path, runStringV,runStringA, expectedMul=1,gpu_f
     print("Finding GPU tile size...")
 
     free_gpu_memory, _ = torch.cuda.mem_get_info()
-    budget = free_gpu_memory * gpu_fraction/expectedMul
+    budget = free_gpu_memory * gpu_fraction
     row_bytes = channels * video_width * frame_count
-    rowsinstrip = int((budget * gpu_prop_for_stor) // (row_bytes*2))
+    rowsinstrip = int((budget * gpu_prop_for_stor) // (row_bytes*(1+(1+expectedMul))))
     print(f"Rows in strip preferred: {rowsinstrip}")
-    rowsincompute = int((budget * (1-gpu_prop_for_stor)) // (row_bytes*4*(1+extrarowspace)))
+    rowsincompute = int((budget * (1-gpu_prop_for_stor)) // (row_bytes*4*(1+extrarowspace+expectedMul)))
     if rowsinstrip < 2 or rowsincompute < 1:
         raise RuntimeError("Not enough GPU memory for a single row across all frames")
     rowsinstrip = max(50, rowsinstrip)
@@ -158,7 +159,7 @@ def applyFTT(input_path, output_path, runStringV,runStringA, expectedMul=1,gpu_f
             out = scope["video"]
             del scope
             out=out.clamp_(0, 255).round_().to(torch.uint8)
-            print(out.shape)
+            #print(out.shape)
             if not torch.is_tensor(newvid):
                 newvid = out
             else:
@@ -182,7 +183,7 @@ def applyFTT(input_path, output_path, runStringV,runStringA, expectedMul=1,gpu_f
             preset="p4",
             extra_options={"rc": 0, "qp": inter_qp},
         ))
-        del encoder
+        del encoder, newvid
         torch.cuda.synchronize()
         print(f"Encoding {time.time() - b}")
         b = time.time()

@@ -385,7 +385,13 @@ def run(sender, app_data, user_data):
     print("!________!")
     print(runstrA)
     #return
-    p = Process(target=applyFTT, args=(input_path,out_path,runstrV,runstrA))
+    expectedMul = dpg.get_value("expectedMul")/100
+    gpu_fraction = dpg.get_value("gpu_fraction")/100
+    gpu_prop_for_stor = dpg.get_value("gpu_prop_for_stor")/100
+    extrarowspace = dpg.get_value("extrarowspace")
+    decode_chunk = dpg.get_value("decode_chunk")
+    inter_qp = dpg.get_value("inter_qp")
+    p = Process(target=applyFTT, args=(input_path, out_path, runstrV,runstrA, expectedMul,gpu_fraction, gpu_prop_for_stor, extrarowspace,decode_chunk, inter_qp))
     p.start()
 if __name__ == '__main__':
     def filesel(sender, app_data, user_data):
@@ -469,11 +475,32 @@ if __name__ == '__main__':
                                 pass
                         with dpg.child_window(border=True):
                             dpg.add_text("Settings/Run")
+#expectedMul=1,gpu_fraction=0.8, gpu_prop_for_stor=0.65, extrarowspace = 3,decode_chunk=32, inter_qp=14
                             with dpg.group(horizontal=True):
                                 dpg.add_input_text(tag="File Input",hint="input",width=-100)
                                 dpg.add_button(label="Select Input",width=100,callback=lambda: dpg.show_item("file_dialog_id"))
                             dpg.add_input_text(tag="File Out",hint="output filename")
                             dpg.add_button(label="Run",callback=run)
+
+                            dpg.add_text("Allotted GPU percentage")
+                            dpg.add_slider_float(width=-1, tag="gpu_fraction", format="%.1f%%", default_value=80,min_value=0, max_value=100)
+
+                            dpg.add_text("Proportion of GPU for video storage")
+                            dpg.add_slider_float(width=-1, tag="gpu_prop_for_stor", format="%.1f%%", default_value=65,min_value=0, max_value=100)
+
+                            dpg.add_text("Number of frames decoded at a time")
+                            dpg.add_input_int(width=-1, tag="decode_chunk", default_value=32)
+
+                            dpg.add_text("Extra Working Rows")
+                            dpg.add_input_float(width=-1, tag="extrarowspace", default_value=3)
+
+                            dpg.add_text("Compression Factor")
+                            dpg.add_slider_int(width=-1, tag="inter_qp", default_value=14,min_value=0, max_value=51)
+
+
+                            dpg.add_text("Expected Size Increase")
+                            dpg.add_slider_float(width=-1,tag="expectedMul",format="%.1f%%",default_value=0,min_value=0,max_value=400)
+
 
 
 
