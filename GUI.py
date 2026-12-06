@@ -11,7 +11,7 @@ from operator import attrgetter
 from pathlib import Path
 
 from GraphStuff import *
-from mainStrFastSizeChange import applyFTT
+from main import applyFTT
 
 
 #This may need a full rewrite...
@@ -195,8 +195,8 @@ def callback(sender, app_data, user_data):
     dpg.set_value(user_data, app_data)
 
 def opentextbox(sender, app_data, user_data):
-    with dpg.window(label="Doc String",width=500,height=400,on_close=lambda s: dpg.delete_item(s)):
-        dpg.add_text(getDoc(user_data.split(".")[0].replace("fft_","fft.").replace("linalg_","linalg.").replace("special_","special.").replace("aten::","torch.")), wrap=480)
+    with dpg.window(label="Doc String",width=600,height=400,on_close=lambda s: dpg.delete_item(s)):
+        dpg.add_text(getDoc(user_data.split(".")[0].replace("fft_","fft.").replace("linalg_","linalg.").replace("special_","special.").replace("aten::","torch.")))
 
 def genStatement(node,VideoStart,AudioStart,pathrem):
     curString=""
@@ -391,7 +391,9 @@ def run(sender, app_data, user_data):
     extrarowspace = dpg.get_value("extrarowspace")
     decode_chunk = dpg.get_value("decode_chunk")
     inter_qp = dpg.get_value("inter_qp")
-    p = Process(target=applyFTT, args=(input_path, out_path, runstrV,runstrA, expectedMul,gpu_fraction, gpu_prop_for_stor, extrarowspace,decode_chunk, inter_qp))
+    slicedim = dpg.get_value("slicedim")
+    allowShapeChange = dpg.get_value("allowShapeChange")
+    p = Process(target=applyFTT, args=(input_path, out_path, runstrV,runstrA, expectedMul,gpu_fraction, gpu_prop_for_stor, extrarowspace,decode_chunk, inter_qp,slicedim,allowShapeChange))
     p.start()
 if __name__ == '__main__':
     def filesel(sender, app_data, user_data):
@@ -466,7 +468,7 @@ if __name__ == '__main__':
                         pass
                 with dpg.child_window():
                     with dpg.group():
-                        with dpg.child_window(height=200, resizable_y=True, border=True):
+                        with dpg.child_window(height=300, resizable_y=True, border=True):
                             dpg.add_text("Save/load")
                             dpg.add_input_text(label="Name", tag="SaveName")
                             dpg.add_button(label="Save", callback=save_selected)
@@ -477,12 +479,14 @@ if __name__ == '__main__':
                             dpg.add_text("Settings/Run")
 #expectedMul=1,gpu_fraction=0.8, gpu_prop_for_stor=0.65, extrarowspace = 3,decode_chunk=32, inter_qp=14
                             with dpg.group(horizontal=True):
-                                dpg.add_input_text(tag="File Input",hint="input",width=-100)
+                                dpg.add_input_text(tag="File Input",hint="input",width=-110)
                                 dpg.add_button(label="Select Input",width=100,callback=lambda: dpg.show_item("file_dialog_id"))
-                            dpg.add_input_text(tag="File Out",hint="output filename")
-                            dpg.add_button(label="Run",callback=run)
+                            dpg.add_input_text(tag="File Out",hint="output filename",width=-1)
+                            with dpg.group(horizontal=True):
+                                dpg.add_button(label="Run",callback=run)
+                                dpg.add_input_int(tag="slicedim",width=65,label="Slice Dimension",min_clamped=True,max_clamped=True,default_value=2,min_value=0,max_value=3)
 
-                            dpg.add_text("Allotted GPU percentage")
+                            dpg.add_text("Target Allotted GPU percentage")
                             dpg.add_slider_float(width=-1, tag="gpu_fraction", format="%.1f%%", default_value=80,min_value=0, max_value=100)
 
                             dpg.add_text("Proportion of GPU for video storage")
@@ -496,12 +500,10 @@ if __name__ == '__main__':
 
                             dpg.add_text("Compression Factor")
                             dpg.add_slider_int(width=-1, tag="inter_qp", default_value=14,min_value=0, max_value=51)
-
-
-                            dpg.add_text("Expected Size Increase")
-                            dpg.add_slider_float(width=-1,tag="expectedMul",format="%.1f%%",default_value=0,min_value=0,max_value=400)
-
-
+                            dpg.add_checkbox(tag="allowShapeChange",label="ALlow Shape Changes",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Size Increase", show=app_data))
+                            with dpg.group(tag="Size Increase",show=False):
+                                dpg.add_text("Expected Size Increase")
+                                dpg.add_slider_float(width=-1,tag="expectedMul",format="%.1f%%",default_value=0,min_value=0,max_value=400)
 
 
 
