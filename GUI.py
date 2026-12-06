@@ -137,7 +137,7 @@ def save_selected(sender, app_data, user_data):
         return
     saved_nodes, saved_links = parse(nodes, links)
     with open(SAVE_DIR / f"{name}.json", "w") as f:
-        json.dump({"nodes":saved_nodes,"links":saved_links}, f,indent=2)
+        json.dump({"nodes":saved_nodes,"links":saved_links}, f)
     refresh_saved()
 
 def load_saved(file, pos):
