@@ -15,22 +15,23 @@ for s in schemas:
         continue
     op_key = f"{s.name}.{s.overload_name}" if s.overload_name else s.name
     if len(s.returns)==1 and not(s.name.split("::")[1][0]=="_" and not s.name.split("::")[1][1]=="_"):
-        parsed_ops[op_key] = {
-          "args": [
-              {
-                  "name": arg.name,
-                  "type": str(arg.type),
-                  "required": not arg.has_default_value(),
-                  "default": arg.default_value,
-                  "kwarg_only": arg.kwarg_only,
-                  "is_write":arg.is_write
-              }
-              for arg in s.arguments
-          ],
-          "returns": [str(ret.type) for ret in s.returns],
-        }
+        #if not any(sub in op_key for sub in ("grad","backward")):
+            parsed_ops[op_key] = {
+              "args": [
+                  {
+                      "name": arg.name,
+                      "type": str(arg.type),
+                      "required": not arg.has_default_value(),
+                      "default": arg.default_value,
+                      "kwarg_only": arg.kwarg_only,
+                      "is_write":arg.is_write
+                  }
+                  for arg in s.arguments
+              ],
+              "returns": [str(ret.type) for ret in s.returns],
+            }
 
 with open("atens.json", "w") as f:
-    json.dump(parsed_ops, f, indent=2)
+    json.dump(parsed_ops, f)
 print(len(parsed_ops))
 

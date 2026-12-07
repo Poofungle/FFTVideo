@@ -22,7 +22,10 @@ from main import applyFTT
 if __name__ == '__main__':
     SAVE_DIR = Path("saves")
     SAVE_DIR.mkdir(exist_ok=True)
+    CUSTOMS_DIR = Path("customs")
+    CUSTOMS_DIR.mkdir(exist_ok=True)
     EDITOR = "NodeEditor"
+    CUSTOM_PRE = "user::"
 
     def get_object_from_path(dotted_path: str):
       parts = dotted_path.split(".")
@@ -71,11 +74,23 @@ def inLinePython():
             height=-1,
             tab_input=True
         )
+
+def delNode(node):
+    attrs = set(dpg.get_item_children(node, 1))
+    for link in dpg.get_item_children(EDITOR, 0):
+        cfg = dpg.get_item_configuration(link)
+        if cfg["attr_1"] in attrs or cfg["attr_2"] in attrs:
+            dpg.delete_item(link)
+    dpg.delete_item(node)
+
 if __name__ == '__main__':
 
     SIMPLE_NODES = {
         "Number":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_double(width=80))],
         "List":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_text(width=80,hint="[0,1,2]"))],
+        "Argument":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_text(width=80,hint="Name for your argument"))],
+        "Output":      [(dpg.mvNode_Attr_Input, lambda: dpg.add_text("Output"))],
+        "Comment":      [(dpg.mvNode_Attr_Static, inLinePython)],
         "Python":      [(dpg.mvNode_Attr_Output, inLinePython)],
         "Integer":     [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_int(width=80))],
         "Video Start": [(dpg.mvNode_Attr_Output, lambda: dpg.add_text("Video"))],
@@ -86,7 +101,25 @@ if __name__ == '__main__':
 
 def create_node(kind, pos):
     with dpg.node(label=kind, parent="NodeEditor", pos=pos) as node:
-        if kind in SIMPLE_NODES:
+        if CUSTOM_PRE in kind:
+            with open(CUSTOMS_DIR / f"{kind.split(CUSTOM_PRE)[1]}.json") as f:
+                data = json.load(f)
+                for nodeEntry in data["nodes"]:
+                    type = nodeEntry["kind"]
+                    if type == "Argument":
+                        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input,shape=dpg.mvNode_PinShape_CircleFilled):
+                            dpg.add_text(nodeEntry["value"])
+                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output):
+                    dpg.add_text("output")
+                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
+                    dpg.add_button(label="Explode",callback=lambda: (drop_cb(0,"(LoadNSave)"+kind.split(CUSTOM_PRE)[1],0),delNode(node)))
+
+
+
+
+
+            pass
+        elif kind in SIMPLE_NODES:
             widgets = SIMPLE_NODES[kind]
             for attType, widget in widgets:
                 with dpg.node_attribute(attribute_type=attType):
@@ -114,12 +147,15 @@ def parse(nodes,links):
             attlookup[att] = (nodeindex, attindex)
         kind = dpg.get_item_label(node)
         saved_node = {"kind": kind, "pos": dpg.get_item_pos(node)}
-        if kind in ("Number", "Integer","List"):
+        if kind in ("Number", "Integer","List","Argument"):
             widget = dpg.get_item_children(atts[0], 1)[0]
             saved_node["value"] = dpg.get_value(widget)
         if kind == "Python":
             widget = dpg.get_item_children(dpg.get_item_children(atts[0], 1)[0],1)[0]
             saved_node["value"] = dpg.get_value(widget)
+        #if kind in ("Argument", "Output"):
+        #    raise ValueError("You can not run a function definition")
+
         saved_nodes.append(saved_node)
     saved_links = []
     for linkindex, link in enumerate(links):
@@ -136,13 +172,40 @@ def save_selected(sender, app_data, user_data):
     if not name or not nodes:
         return
     saved_nodes, saved_links = parse(nodes, links)
-    with open(SAVE_DIR / f"{name}.json", "w") as f:
-        json.dump({"nodes":saved_nodes,"links":saved_links}, f)
-    refresh_saved()
-
-def load_saved(file, pos):
-    with open(SAVE_DIR / f"{file}.json") as f:
-        data = json.load(f)
+    print(saved_nodes,saved_links)
+    outs = 0
+    for saved_node in saved_nodes:
+        if saved_node["kind"] == "Output":
+            outs+=1
+    if outs == 1:
+        with dpg.window(label="???", width=600, height=400,on_close=lambda s: dpg.delete_item(s)) as win:
+            dpg.add_text("Would you like to save a function?")
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="Yes",
+                    callback=lambda: (save(name, saved_nodes, saved_links, CUSTOMS_DIR),
+                                      dpg.delete_item(win))
+                )
+                dpg.add_button(
+                    label="No",
+                    callback=lambda: (save(name, saved_nodes, saved_links, SAVE_DIR),
+                                      dpg.delete_item(win))
+                )
+    else:
+        save(name, saved_nodes, saved_links, SAVE_DIR)
+        #with open(SAVE_DIR / f"{name}.json", "w") as f:
+        #    json.dump({"nodes":saved_nodes,"links":saved_links}, f)
+def save(name,saved_nodes,saved_links,SAVE_DIRs):
+    with open(SAVE_DIRs / f"{name}.json", "w") as f:
+        json.dump({"nodes": saved_nodes, "links": saved_links}, f)
+        refresh_saved()
+def load_saved(file, pos,custom=False):
+    if custom:
+        with open(CUSTOMS_DIR / f"{file}.json") as f:
+            data = json.load(f)
+    else:
+        with open(SAVE_DIR / f"{file}.json") as f:
+            data = json.load(f)
     min_x = min(n["pos"][0] for n in data["nodes"])
     min_y = min(n["pos"][1] for n in data["nodes"])
     nodes = []
@@ -150,12 +213,13 @@ def load_saved(file, pos):
         nodePos = (nodeEntry["pos"][0]-min_x+pos[0], nodeEntry["pos"][1]-min_y+pos[1])
         kind = nodeEntry["kind"]
         node=create_node(kind, nodePos)
-        if kind in ("Number", "Integer", "List") and "value" in nodeEntry:
+        if kind in ("Number", "Integer", "List","Argument") and "value" in nodeEntry:
             att = dpg.get_item_children(node,1)[0]
             dpg.set_value(dpg.get_item_children(att, 1)[0],nodeEntry["value"])
-        if kind == "Python":
+        if kind in ("Python","Comment"):
             att = dpg.get_item_children(dpg.get_item_children(node, 1)[0],1)[0]
-            dpg.set_value(dpg.get_item_children(att, 1)[0], nodeEntry["value"])
+            if "value" in nodeEntry:
+                dpg.set_value(dpg.get_item_children(att, 1)[0], nodeEntry["value"])
         nodes.append(node)
     for linkEntry in data["links"]:
         attA = dpg.get_item_children(nodes[linkEntry[0][0]], 1)[linkEntry[0][1]]
@@ -175,8 +239,13 @@ def drop_cb(sender, app_data, user_data):
     pos = [mx - ex, my - ey]
     if app_data.startswith("(LoadSave)"):
         load_saved(app_data.split("(LoadSave)")[1], pos)
+    elif app_data.startswith("(LoadNSave)"):
+        load_saved(app_data.split("(LoadNSave)")[1], pos,True)
+    elif app_data.startswith("(LoadNode)"):
+        create_node(CUSTOM_PRE+app_data.split("(LoadNode)")[1], pos)
     else:
         create_node(app_data,pos)
+
 def delSav(sender, app_data, user_data):
     Path(user_data).unlink()
     refresh_saved()
@@ -190,6 +259,14 @@ def refresh_saved():
                 dpg.add_text("delete")
             with dpg.drag_payload(parent=t, drag_data="(LoadSave)" + f.stem, payload_type="item"):
                 dpg.add_text(f.stem, color=(127, 255, 127))
+    for f in sorted(CUSTOMS_DIR.glob("*.json")):
+        with dpg.group(parent="SavedList",horizontal=True):
+            t = dpg.add_text(f.stem, color=(0, 127, 255))
+            b=dpg.add_button(label="D", callback=delSav, user_data=f)
+            with dpg.tooltip(parent=b):
+                dpg.add_text("delete")
+            with dpg.drag_payload(parent=t, drag_data="(LoadNode)" + f.stem, payload_type="item"):
+                dpg.add_text(f.stem, color=(0, 127, 255))
 
 def callback(sender, app_data, user_data):
     dpg.set_value(user_data, app_data)
@@ -333,10 +410,14 @@ def run(sender, app_data, user_data):
             elif kind in ("Video Start", "Audio Start"):
                 args = []
                 out = [NodeOut("Start",index,value=kind)]
+            elif kind in ("Comment", "Argument","Output"):
+                raise RuntimeError("You can not run a function definition")
+
             else:
                 args = []
                 out = []
                 #print(node["kind"])
+            print(kind)
             nodeObjs[index] = Node(kind, args, out, index)
 
     if not (vsn==1 and asn==1 and ven==1 and aen==1):
@@ -454,7 +535,7 @@ if __name__ == '__main__':
                     dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="VarSearch")
                     with dpg.child_window(height=-1,border=True):
                         with dpg.filter_set(tag="VarSearch"):
-                            for stri in ["Python","List","Number", "Integer", "Video Start", "Video End", "Audio Start", "Audio End"]:
+                            for stri in ["Python","List","Number", "Integer", "Video Start", "Video End", "Audio Start", "Audio End","Argument","Output","Comment"]:
                                 with dpg.group(filter_key=stri):
                                     a=dpg.add_text(stri)
                                     with dpg.drag_payload(parent=a, drag_data=stri, payload_type="item"):
@@ -512,12 +593,7 @@ def delete_selected(sender=None, app_data=None):
     for link in dpg.get_selected_links(EDITOR):
         dpg.delete_item(link)
     for node in dpg.get_selected_nodes(EDITOR):
-        attrs = set(dpg.get_item_children(node, 1))
-        for link in dpg.get_item_children(EDITOR, 0):
-            cfg = dpg.get_item_configuration(link)
-            if cfg["attr_1"] in attrs or cfg["attr_2"] in attrs:
-                dpg.delete_item(link)
-        dpg.delete_item(node)
+        delNode(node)
 if __name__ == '__main__':
     with dpg.handler_registry():
         dpg.add_key_press_handler(dpg.mvKey_Delete, callback=delete_selected)
