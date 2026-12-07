@@ -84,12 +84,18 @@ def stacktofile(encoded_tensors, out_path, audio,chunk=16, device="cuda", fps=No
 
 @torch.inference_mode()
 @set_cuda_backend("ffmpeg")
-def applyFTT(input_path, output_path, runStringV,runStringA, expectedMul=1,gpu_fraction=0.8, gpu_prop_for_stor=0.65, extrarowspace = 3,
+def applyFTT(input_path, output_path, runStringV,runStringA,customNodes, expectedMul=1,gpu_fraction=0.8, gpu_prop_for_stor=0.65, extrarowspace = 3,
              decode_chunk=32, inter_qp=14,slicedim=2,allowShapeChange=True):
     if slicedim==1:
         raise RuntimeError("Sorry can not slice on dim 1")
     compiledV = compile(runStringV, "<node_graph>", "exec")
     compiledA = compile(runStringA, "<node_graph>", "exec")
+    functionScope = {
+        "torch": torch
+    }
+    compiledFunctions = compile(customNodes, "<node_functions>", "exec")
+    exec(compiledFunctions, functionScope, functionScope)
+
     DEVICE = torch.device("cuda")
     print("Opening video...")
     decoder = VideoDecoder(input_path,device=DEVICE)
@@ -206,10 +212,10 @@ def applyFTT(input_path, output_path, runStringV,runStringA, expectedMul=1,gpu_f
             ps = [slice(None)] * 4
             ps[slicedim] = slice(r0, r1)
             scope = {
-                "torch": torch,
                 "video": video[tuple(ps)].float()
             }
-            exec(compiledV, scope, scope)
+            exec(compiledV, functionScope, scope)
+
             out = scope["video"]
             del scope
             out=out.clamp_(0, 255).round_().to(torch.uint8)
@@ -257,11 +263,11 @@ def applyFTT(input_path, output_path, runStringV,runStringA, expectedMul=1,gpu_f
     audio=audio.data.to(DEVICE)
     if audio.dim()>1:
         audio=audio.movedim(1,0)
+
     scope = {
-        "torch": torch,
         "audio": audio
     }
-    exec(compiledA, scope, scope)
+    exec(compiledA, functionScope, scope)
     audio = scope["audio"]
     if audio.dim()>1:
         audio=audio.movedim(1,0)

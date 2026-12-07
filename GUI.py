@@ -113,12 +113,6 @@ def create_node(kind, pos):
                     dpg.add_text("output")
                 with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
                     dpg.add_button(label="Explode",callback=lambda: (drop_cb(0,"(LoadNSave)"+kind.split(CUSTOM_PRE)[1],0),delNode(node)))
-
-
-
-
-
-            pass
         elif kind in SIMPLE_NODES:
             widgets = SIMPLE_NODES[kind]
             for attType, widget in widgets:
@@ -150,7 +144,7 @@ def parse(nodes,links):
         if kind in ("Number", "Integer","List","Argument"):
             widget = dpg.get_item_children(atts[0], 1)[0]
             saved_node["value"] = dpg.get_value(widget)
-        if kind == "Python":
+        if kind in ("Python", "Comment"):
             widget = dpg.get_item_children(dpg.get_item_children(atts[0], 1)[0],1)[0]
             saved_node["value"] = dpg.get_value(widget)
         #if kind in ("Argument", "Output"):
@@ -165,6 +159,26 @@ def parse(nodes,links):
             saved_links.append([attlookup[a1], attlookup[a2]])  # (Node index, attributes index) -> other end
     return saved_nodes, saved_links
 
+
+def genCustNode(pnodes,plinks,output,name):
+    nodeObjs, _, _, _, _, _, _, _, _ = collectNodes(pnodes, plinks, False)
+    importantNodes = getImportantNodes([nodeObjs[output]], nodeObjs)
+    args = []
+    for node in importantNodes:
+        if node.kind == "Argument":
+            args.append(node.outputs[0].value)
+    # print([nodeObjs[a.node] for a in nodeObjs[VideoEnd].getInNodes()])
+    SafeNode = orderNodes(importantNodes, nodeObjs)
+    # Could likely just use negative number but ill worry about that later
+    runstr,_ = selPath(importantNodes, pnodes, SafeNode, math.inf, math.inf, math.inf, math.inf, nodeObjs, "___")
+    funcdef = "def customNode" + name + "(" + ", ".join(str(arg) for arg in args) + "):"
+    for line in runstr.split("\n"):
+        funcdef += "\n\t" + line
+    #print(funcdef)
+    return funcdef, args
+
+
+
 def save_selected(sender, app_data, user_data):
     name = dpg.get_value("SaveName")
     nodes = dpg.get_selected_nodes(EDITOR)
@@ -172,18 +186,25 @@ def save_selected(sender, app_data, user_data):
     if not name or not nodes:
         return
     saved_nodes, saved_links = parse(nodes, links)
-    print(saved_nodes,saved_links)
+    #print(saved_nodes,saved_links)
     outs = 0
-    for saved_node in saved_nodes:
+    output = 0
+    args=[]
+    for n,saved_node in enumerate(saved_nodes):
         if saved_node["kind"] == "Output":
             outs+=1
+            output = n
+        if saved_node["kind"] == "Argument":
+            args.append(saved_node["value"])
+
     if outs == 1:
+        #print(output)
         with dpg.window(label="???", width=600, height=400,on_close=lambda s: dpg.delete_item(s)) as win:
-            dpg.add_text("Would you like to save a function?")
+            dpg.add_text("Would you like to save as a custom node?")
             with dpg.group(horizontal=True):
                 dpg.add_button(
                     label="Yes",
-                    callback=lambda: (save(name, saved_nodes, saved_links, CUSTOMS_DIR),
+                    callback=lambda: (save(name, saved_nodes, saved_links, CUSTOMS_DIR,args),
                                       dpg.delete_item(win))
                 )
                 dpg.add_button(
@@ -195,9 +216,12 @@ def save_selected(sender, app_data, user_data):
         save(name, saved_nodes, saved_links, SAVE_DIR)
         #with open(SAVE_DIR / f"{name}.json", "w") as f:
         #    json.dump({"nodes":saved_nodes,"links":saved_links}, f)
-def save(name,saved_nodes,saved_links,SAVE_DIRs):
+def save(name,saved_nodes,saved_links,SAVE_DIRs,args = None):
     with open(SAVE_DIRs / f"{name}.json", "w") as f:
-        json.dump({"nodes": saved_nodes, "links": saved_links}, f)
+        if args:
+            json.dump({"nodes": saved_nodes, "links": saved_links,"args":args}, f)
+        else:
+            json.dump({"nodes": saved_nodes, "links": saved_links}, f)
         refresh_saved()
 def load_saved(file, pos,custom=False):
     if custom:
@@ -277,7 +301,10 @@ def opentextbox(sender, app_data, user_data):
 
 def genStatement(node,VideoStart,AudioStart,pathrem):
     curString=""
-    op = "torch.ops." + node.kind.replace("::", ".")
+    if CUSTOM_PRE in node.kind:
+        op = "customNode"+node.kind.replace(CUSTOM_PRE, "").replace(" ","_")
+    else:
+        op = "torch.ops." + node.kind.replace("::", ".")
     curString += op + "("
     for iN in node.inNodes:
         for line in iN.lines:
@@ -293,9 +320,10 @@ def genStatement(node,VideoStart,AudioStart,pathrem):
     curString += ")\n"
     return curString
 
-def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioStart,nodeObjs,pathrem):
+def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioStart,nodeObjs,pathrem,buildFuncs=True):
     curString=""
     nodeCounter: dict[Node, int] = {}
+    funcDefs: dict[str, str]= {}
     for node in importantNodes:
         nodeCounter[node] = node.getOutCount()
     for node in SafeNode:
@@ -315,6 +343,23 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
             # curString += "v" + str(node.id) + "=" + node.kind.split(" ")[0] + "\n"
         elif node.kind in funcs:
             curString += "v" + str(node.id) + "_var_ =" +genStatement(node, VideoStart, AudioStart, pathrem)
+        elif node.kind == "Output":
+            curString += "return v"+str(node.inNodes[0].lines[0].argout.node) + "_var_"
+            break;
+        elif Path(CUSTOMS_DIR / f'{node.kind.replace(CUSTOM_PRE, "")}.json').is_file():
+            if buildFuncs:
+                if not funcDefs.get(node.kind):
+                    with open(Path(CUSTOMS_DIR / f'{node.kind.replace(CUSTOM_PRE, "")}.json'), 'r') as fiel:
+                        custNode = json.load(fiel)
+                        filenodes = custNode["nodes"]
+                        filelinks = custNode["links"]
+                        output = None
+                        for d,filenode in enumerate(filenodes):
+                            if filenode["kind"] == "Output":
+                                output = d
+                        a,_=genCustNode(filenodes,filelinks,output,node.kind.replace(CUSTOM_PRE, "").replace(" ","_"))
+                        funcDefs[node.kind]=a
+            curString += "v" + str(node.id) + "_var_ =" + genStatement(node, VideoStart, AudioStart, pathrem)
         for inNodei in node.getInNodes():
             inNode = nodeObjs[inNodei.node]
             nodeCounter[inNode] -= 1
@@ -322,7 +367,7 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
                 if inNode.id not in (VideoEnd,VideoStart,AudioEnd,AudioStart):
                     val = "v" + str(inNode.id) + "_var_"
                     curString += "del " + val + "\n"
-    return curString
+    return curString, funcDefs
 
 def getImportantNodes(toDoNodes,nodeObjs):
     importantNodes:list[Node]=[]
@@ -362,17 +407,10 @@ def orderNodes(importantNodes,nodeObjs):
         return []
     return SafeNode
 
-def run(sender, app_data, user_data):
-    input_path=dpg.get_value("File Input")
-    out_path=dpg.get_value("File Out")
-    if not(input_path and out_path):
-        return
-    nodes = dpg.get_item_children(EDITOR, 1) or []
-    links = dpg.get_item_children(EDITOR, 0) or []
-    pnodes, plinks = parse(nodes,links)
+def collectNodes(pnodes,plinks,enforce=True):
     ven, aen,asn,vsn=0,0,0,0
-    VideoEnd, AudioEnd,VideoStart,AudioStart = None,None,None,None
     nodeObjs: dict[int, Node] ={}
+    VideoEnd, AudioEnd,VideoStart,AudioStart = None,None,None,None
     for index, node in enumerate(pnodes):
         if node["kind"] == "Video End":
             ven+=1
@@ -399,6 +437,18 @@ def run(sender, app_data, user_data):
             for ret in funcs[node["kind"]]["returns"]:
                 rets.append(NodeOut(ret,index))
             nodeObjs[index] = Node(node["kind"], args, rets,index)
+        elif Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json').is_file():
+            with open(Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json'), 'r') as fiel:
+                custNode = json.load(fiel)
+            args = []
+            #print(custNode)
+            for arg in custNode["args"]:
+                args.append(NodeIn(arg, "Unknown", index))
+                # print(arg)
+            rets = []
+            for ret in ("output"):
+                rets.append(NodeOut(ret, index))
+            nodeObjs[index] = Node(node["kind"], args, rets, index)
         else:
             kind = node["kind"]
             if kind in ("Number", "Integer","Python","List"):
@@ -411,18 +461,21 @@ def run(sender, app_data, user_data):
                 args = []
                 out = [NodeOut("Start",index,value=kind)]
             elif kind in ("Comment", "Argument","Output"):
-                raise RuntimeError("You can not run a function definition")
+                if enforce:
+                    raise RuntimeError("You can not run a function definition")
+                elif kind == "Argument":
+                    args = []
+                    out = [NodeOut("Arg", index, value=node["value"])]
+                elif kind == "Output":
+                    args = [NodeIn(kind, "End", index)]
+                    out = []
 
             else:
                 args = []
                 out = []
                 #print(node["kind"])
-            print(kind)
+            #print(kind)
             nodeObjs[index] = Node(kind, args, out, index)
-
-    if not (vsn==1 and asn==1 and ven==1 and aen==1):
-        raise ValueError("Must be one and only one of each of the following: Video End, Audio End, Video Start, Audio Start")
-
     for index, ((n1,a1), (n2,a2)) in enumerate(plinks):
         #print((n1,a1, n2,a2))
         node1 = nodeObjs[n1]
@@ -433,39 +486,44 @@ def run(sender, app_data, user_data):
             linkObj = Line(arg2,arg1)
         else:
             linkObj = Line(arg1, arg2)
-        #print(linkObj)
-    #print(nodeObjs[nodeObjs[VideoEnd].inNodes[0].lines[0].argout.node].getInCount())
-    #Culling nodes
+    return nodeObjs, ven, aen,asn,vsn, VideoStart, AudioStart, VideoEnd, AudioEnd
 
+
+
+def run(sender, app_data, user_data):
+    input_path=dpg.get_value("File Input")
+    out_path=dpg.get_value("File Out")
+    if not(input_path and out_path):
+        return
+    nodes = dpg.get_item_children(EDITOR, 1) or []
+    links = dpg.get_item_children(EDITOR, 0) or []
+    pnodes, plinks = parse(nodes,links)
+    nodeObjs, ven, aen, asn, vsn, VideoStart, AudioStart, VideoEnd, AudioEnd = collectNodes(pnodes,plinks)
+    if not (vsn==1 and asn==1 and ven==1 and aen==1):
+        raise ValueError("Must be one and only one of each of the following: Video End, Audio End, Video Start, Audio Start")
     importantNodesV = getImportantNodes([nodeObjs[VideoEnd]],nodeObjs)
     importantNodesA = getImportantNodes([nodeObjs[AudioEnd]],nodeObjs)
-    print("(Important Nodes V)")
-    for node in importantNodesV:
-        print(node)
-    print("________")
-    print("(Important Nodes A)")
-    for node in importantNodesA:
-        print(node)
-    #print([nodeObjs[a.node] for a in nodeObjs[VideoEnd].getInNodes()])
     SafeNodeV = orderNodes(importantNodesV,nodeObjs)
     SafeNodeA = orderNodes(importantNodesA,nodeObjs)
+    runstrV, funcsV = selPath(importantNodesV, pnodes, SafeNodeV, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
+    runstrA, funcsA = selPath(importantNodesA, pnodes, SafeNodeA, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "video")
+    print("Video Run")
 
-    print("______---------____")
-    print("(Safe Nodes V)")
-
-    print(SafeNodeV)
-    print("________")
-    print("(Safe Nodes A)")
-
-    print(SafeNodeA)
-    print("________")
-
-    runstrV = selPath(importantNodesV, pnodes, SafeNodeV, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
-    runstrA = selPath(importantNodesA, pnodes, SafeNodeA, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "video")
     print(runstrV)
-    print("!________!")
+    print("Audio Run")
+
     print(runstrA)
     #return
+    customNodes = ""
+    seen = set()
+
+    for val in list(funcsA.values()) + list(funcsV.values()):
+        if val not in seen:
+            customNodes += val + "\n"
+            seen.add(val)
+    print("Shared Functions")
+
+    print(customNodes)
     expectedMul = dpg.get_value("expectedMul")/100
     gpu_fraction = dpg.get_value("gpu_fraction")/100
     gpu_prop_for_stor = dpg.get_value("gpu_prop_for_stor")/100
@@ -474,7 +532,7 @@ def run(sender, app_data, user_data):
     inter_qp = dpg.get_value("inter_qp")
     slicedim = dpg.get_value("slicedim")
     allowShapeChange = dpg.get_value("allowShapeChange")
-    p = Process(target=applyFTT, args=(input_path, out_path, runstrV,runstrA, expectedMul,gpu_fraction, gpu_prop_for_stor, extrarowspace,decode_chunk, inter_qp,slicedim,allowShapeChange))
+    p = Process(target=applyFTT, args=(input_path, out_path, runstrV,runstrA,customNodes, expectedMul,gpu_fraction, gpu_prop_for_stor, extrarowspace,decode_chunk, inter_qp,slicedim,allowShapeChange))
     p.start()
 if __name__ == '__main__':
     def filesel(sender, app_data, user_data):
