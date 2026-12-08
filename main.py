@@ -5,7 +5,9 @@ import subprocess
 import tempfile
 import time
 from time import process_time
+#hevc_nvenc vs h264_nvenc
 
+#Annoyingly it seems there is a problem with 10bit videos, or maybe HDR. More testing is needed. (Decoding went from 1 second to more than 60)
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 import numpy as np
 import torch
@@ -31,10 +33,10 @@ def stacktofile(encoded_tensors, out_path, audio,chunk=16, device="cuda", fps=No
         W = decoders[0].metadata.width
     if fps is None:
         fps = decoders[0].metadata.average_fps
-    if len(decoders) == 1:
-        with open(out_path, "wb") as f:
-            f.write(encoded_tensors[0].cpu().numpy().tobytes())
-        return
+    #if len(decoders) == 1:
+    #    with open(out_path, "wb") as f:
+    #        f.write(encoded_tensors[0].cpu().numpy().tobytes())
+    #    return
     cmd = [
         ffmpeg, "-v", "error", "-y",
         "-f", "rawvideo", "-pix_fmt", "rgb24",
@@ -46,7 +48,7 @@ def stacktofile(encoded_tensors, out_path, audio,chunk=16, device="cuda", fps=No
         "-c:a", "aac", "-b:a", "192k",
         "-threads", "4",
         #"-crf", "0",
-        "-c:v", "h264_nvenc", "-preset", "p7",
+        "-c:v", "hevc_nvenc", "-preset", "p7",
         "-pix_fmt", "yuv420p",
         "-rc", "vbr", "-cq", "19", "-b:v", "0",#This CQ should become an arg later but that's not priority yet
         "-movflags", "+faststart",
@@ -246,7 +248,7 @@ def applyFTT(input_path, output_path, runStringV,runStringA,customNodes, expecte
 
         encoded_tensors.append(encoder.to_tensor(
             format="mp4",
-            codec="h264_nvenc",
+            codec="hevc_nvenc",
             preset="p4",
             extra_options={"rc": 0, "qp": inter_qp},
         ))

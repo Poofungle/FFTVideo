@@ -11,7 +11,8 @@ schemas = torch._C._jit_get_all_schemas()
 
 parsed_ops = {}
 for s in schemas:
-    if not s.name.startswith("aten::"):
+    if not (s.name.startswith("aten::")):
+        print(s.name)
         continue
     op_key = f"{s.name}.{s.overload_name}" if s.overload_name else s.name
     if len(s.returns)==1 and not(s.name.split("::")[1][0]=="_" and not s.name.split("::")[1][1]=="_"):

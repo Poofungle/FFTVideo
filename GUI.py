@@ -461,7 +461,7 @@ def collectNodes(pnodes,plinks,enforce=True):
             elif kind in ("Video Start", "Audio Start"):
                 args = []
                 out = [NodeOut("Start",index,value=kind)]
-            elif kind in ("Comment", "Argument","Output"):
+            elif kind in ("Argument","Output"):
                 if enforce:
                     raise RuntimeError("You can not run a function definition")
                 elif kind == "Argument":
@@ -488,7 +488,6 @@ def collectNodes(pnodes,plinks,enforce=True):
         else:
             linkObj = Line(arg1, arg2)
     return nodeObjs, ven, aen,asn,vsn, VideoStart, AudioStart, VideoEnd, AudioEnd
-
 
 
 def run(sender, app_data, user_data):
