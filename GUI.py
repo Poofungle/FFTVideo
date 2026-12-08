@@ -170,12 +170,13 @@ def genCustNode(pnodes,plinks,output,name):
     # print([nodeObjs[a.node] for a in nodeObjs[VideoEnd].getInNodes()])
     SafeNode = orderNodes(importantNodes, nodeObjs)
     # Could likely just use negative number but ill worry about that later
-    runstr,_ = selPath(importantNodes, pnodes, SafeNode, math.inf, math.inf, math.inf, math.inf, nodeObjs, "___")
+    runstr, relieson = selPath(importantNodes, pnodes, SafeNode, math.inf, math.inf, math.inf, math.inf, nodeObjs, "___")
     funcdef = "def customNode" + name + "(" + ", ".join(str(arg) for arg in args) + "):"
     for line in runstr.split("\n"):
         funcdef += "\n\t" + line
     #print(funcdef)
-    return funcdef, args
+    print(relieson)
+    return funcdef, args, relieson
 
 
 
@@ -320,7 +321,7 @@ def genStatement(node,VideoStart,AudioStart,pathrem):
     curString += ")\n"
     return curString
 
-def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioStart,nodeObjs,pathrem,buildFuncs=True):
+def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioStart,nodeObjs,pathrem):
     curString=""
     nodeCounter: dict[Node, int] = {}
     funcDefs: dict[str, str]= {}
@@ -347,18 +348,18 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
             curString += "return v"+str(node.inNodes[0].lines[0].argout.node) + "_var_"
             break;
         elif Path(CUSTOMS_DIR / f'{node.kind.replace(CUSTOM_PRE, "")}.json').is_file():
-            if buildFuncs:
-                if not funcDefs.get(node.kind):
-                    with open(Path(CUSTOMS_DIR / f'{node.kind.replace(CUSTOM_PRE, "")}.json'), 'r') as fiel:
-                        custNode = json.load(fiel)
-                        filenodes = custNode["nodes"]
-                        filelinks = custNode["links"]
-                        output = None
-                        for d,filenode in enumerate(filenodes):
-                            if filenode["kind"] == "Output":
-                                output = d
-                        a,_=genCustNode(filenodes,filelinks,output,node.kind.replace(CUSTOM_PRE, "").replace(" ","_"))
-                        funcDefs[node.kind]=a
+            if not funcDefs.get(node.kind):
+                with open(Path(CUSTOMS_DIR / f'{node.kind.replace(CUSTOM_PRE, "")}.json'), 'r') as fiel:
+                    custNode = json.load(fiel)
+                    filenodes = custNode["nodes"]
+                    filelinks = custNode["links"]
+                    output = None
+                    for d,filenode in enumerate(filenodes):
+                        if filenode["kind"] == "Output":
+                            output = d
+                    a,_,relys=genCustNode(filenodes,filelinks,output,node.kind.replace(CUSTOM_PRE, "").replace(" ","_"))
+                    funcDefs[node.kind]=a
+                    funcDefs=relys|funcDefs
             curString += "v" + str(node.id) + "_var_ =" + genStatement(node, VideoStart, AudioStart, pathrem)
         for inNodei in node.getInNodes():
             inNode = nodeObjs[inNodei.node]

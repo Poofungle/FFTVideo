@@ -31,7 +31,10 @@ def stacktofile(encoded_tensors, out_path, audio,chunk=16, device="cuda", fps=No
         W = decoders[0].metadata.width
     if fps is None:
         fps = decoders[0].metadata.average_fps
-
+    if len(decoders) == 1:
+        with open(out_path, "wb") as f:
+            f.write(encoded_tensors[0].cpu().numpy().tobytes())
+        return
     cmd = [
         ffmpeg, "-v", "error", "-y",
         "-f", "rawvideo", "-pix_fmt", "rgb24",
