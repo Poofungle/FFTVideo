@@ -1,16 +1,19 @@
+import gc
 import json
 import math
-import random
 import sys
-from collections import deque
+import threading
+import traceback
 from multiprocessing import Process
+
 import dearpygui.dearpygui as dpg
 import torch
 import importlib
 from operator import attrgetter
 from pathlib import Path
 
-from GraphStuff import *
+import GUIConsole
+from NodeCompile.GraphStuff import *
 from main import applyFTT
 
 
@@ -75,6 +78,30 @@ def inLinePython():
             tab_input=True
         )
 
+def add_list_input(sender, app_data):
+    btn_attr = dpg.get_item_parent(sender)
+    node = dpg.get_item_parent(btn_attr)
+    with dpg.node_attribute(parent=node, before=btn_attr, attribute_type=dpg.mvNode_Attr_Input):
+        list_input()
+
+def remove_list_input(attr_id):
+    for link in dpg.get_item_children(EDITOR, slot=0) or []:
+        cfg = dpg.get_item_configuration(link)
+        if cfg["attr_1"] == attr_id or cfg["attr_2"] == attr_id:
+            dpg.delete_item(link)
+    dpg.delete_item(attr_id)
+
+def list_input(amount = 1):
+    with dpg.group(horizontal=True) as b:
+        inputt = dpg.get_item_parent(b)
+        dpg.add_text("element")
+        dpg.add_button(label="D", callback=lambda: remove_list_input(inputt))
+    #Very hacky, but it works. If I were to do a rewrite I would make this stuff more flexible
+    if amount==0:
+        dpg.delete_item(dpg.get_item_parent(b))
+    for _ in range(amount-1):
+        add_list_input(b,0)
+
 def delNode(node):
     attrs = set(dpg.get_item_children(node, 1))
     for link in dpg.get_item_children(EDITOR, 0):
@@ -87,7 +114,8 @@ if __name__ == '__main__':
 
     SIMPLE_NODES = {
         "Number":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_double(width=80))],
-        "List":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_text(width=80,hint="[0,1,2]"))],
+        "Any":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_text(width=80,hint="[0,1,2]"))],
+        "List":      [(dpg.mvNode_Attr_Input, list_input),(dpg.mvNode_Attr_Static,lambda: dpg.add_button(label="+ Add item", callback=add_list_input)),(dpg.mvNode_Attr_Output, lambda: dpg.add_text("list"))],
         "Argument":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_text(width=80,hint="Name for your argument"))],
         "Output":      [(dpg.mvNode_Attr_Input, lambda: dpg.add_text("Output"))],
         "Comment":      [(dpg.mvNode_Attr_Static, inLinePython)],
@@ -99,8 +127,8 @@ if __name__ == '__main__':
         "Audio End":   [(dpg.mvNode_Attr_Input,  lambda: dpg.add_text("Audio"))],
     }
 
-def create_node(kind, pos):
-    with dpg.node(label=kind, parent="NodeEditor", pos=pos) as node:
+def create_node(kind, pos,v=1):
+    with dpg.node(label=kind, parent=EDITOR, pos=pos) as node:
         if CUSTOM_PRE in kind:
             with open(CUSTOMS_DIR / f"{kind.split(CUSTOM_PRE)[1]}.json") as f:
                 data = json.load(f)
@@ -114,10 +142,19 @@ def create_node(kind, pos):
                 with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
                     dpg.add_button(label="Explode",callback=lambda: (drop_cb(0,"(LoadNSave)"+kind.split(CUSTOM_PRE)[1],0),delNode(node)))
         elif kind in SIMPLE_NODES:
-            widgets = SIMPLE_NODES[kind]
-            for attType, widget in widgets:
+            if kind in ("List", "Tuple"):
+                widgets = SIMPLE_NODES[kind]
+                attType, widget = widgets[0]
                 with dpg.node_attribute(attribute_type=attType):
-                    widget()
+                    widget(v)
+                for attType, widget in widgets[1:]:
+                    with dpg.node_attribute(attribute_type=attType):
+                        widget()
+            else:
+                widgets = SIMPLE_NODES[kind]
+                for attType, widget in widgets:
+                    with dpg.node_attribute(attribute_type=attType):
+                        widget()
         else:
             funcn = kind
             for i, arg in enumerate(funcs[funcn]["args"]):
@@ -141,12 +178,14 @@ def parse(nodes,links):
             attlookup[att] = (nodeindex, attindex)
         kind = dpg.get_item_label(node)
         saved_node = {"kind": kind, "pos": dpg.get_item_pos(node)}
-        if kind in ("Number", "Integer","List","Argument"):
+        if kind in ("Number", "Integer","Any","Argument"):
             widget = dpg.get_item_children(atts[0], 1)[0]
             saved_node["value"] = dpg.get_value(widget)
         if kind in ("Python", "Comment"):
             widget = dpg.get_item_children(dpg.get_item_children(atts[0], 1)[0],1)[0]
             saved_node["value"] = dpg.get_value(widget)
+        if kind in ("Tuple", "List"):
+            saved_node["value"] = len(atts)-2
         #if kind in ("Argument", "Output"):
         #    raise ValueError("You can not run a function definition")
 
@@ -237,8 +276,8 @@ def load_saved(file, pos,custom=False):
     for nodeEntry in data["nodes"]:
         nodePos = (nodeEntry["pos"][0]-min_x+pos[0], nodeEntry["pos"][1]-min_y+pos[1])
         kind = nodeEntry["kind"]
-        node=create_node(kind, nodePos)
-        if kind in ("Number", "Integer", "List","Argument") and "value" in nodeEntry:
+        node=create_node(kind, nodePos,nodeEntry.get("value",1))
+        if kind in ("Number", "Integer", "Any","Argument") and "value" in nodeEntry:
             att = dpg.get_item_children(node,1)[0]
             dpg.set_value(dpg.get_item_children(att, 1)[0],nodeEntry["value"])
         if kind in ("Python","Comment"):
@@ -254,8 +293,8 @@ def load_saved(file, pos,custom=False):
 #Works well, however the "fallback" is the first one triggered, a more robust option would be good.
 def drop_cb(sender, app_data, user_data):
     mx, my = dpg.get_mouse_pos(local=False)
-    ex, ey = dpg.get_item_rect_min("NodeEditor")
-    for node in dpg.get_item_children("NodeEditor", 1) or []:
+    ex, ey = dpg.get_item_rect_min(EDITOR)
+    for node in dpg.get_item_children(EDITOR, 1) or []:
         sx, sy = dpg.get_item_rect_min(node)
         gx, gy = dpg.get_item_pos(node)
         if sx or sy:
@@ -298,15 +337,22 @@ def callback(sender, app_data, user_data):
 
 def opentextbox(sender, app_data, user_data):
     with dpg.window(label="Doc String",width=600,height=400,on_close=lambda s: dpg.delete_item(s)):
-        dpg.add_text(getDoc(user_data.split(".")[0].replace("fft_","fft.").replace("linalg_","linalg.").replace("special_","special.").replace("aten::","torch.")))
+        dpg.add_text(getDoc(user_data.split(".")[0].replace("fft_","fft.").replace("linalg_","linalg.").replace("special_","special.").replace("aten::","torch.")),wrap=0)
 
 def genStatement(node,VideoStart,AudioStart,pathrem):
     curString=""
+    b = ["(",")"]
+    eq="= "
     if CUSTOM_PRE in node.kind:
         op = "customNode"+node.kind.replace(CUSTOM_PRE, "").replace(" ","_")
+    elif node.kind in ("List","Tuple"):
+        op = ""
+        eq=""
+        if node.kind == "List":
+            b=["[","]"]
     else:
         op = "torch.ops." + node.kind.replace("::", ".")
-    curString += op + "("
+    curString += op + b[0]
     for iN in node.inNodes:
         for line in iN.lines:
             #print(line)
@@ -315,10 +361,10 @@ def genStatement(node,VideoStart,AudioStart,pathrem):
                 line.argout.node)
             if not val == pathrem:
                 if val == "video" or val == "audio":
-                    curString += line.argin.name + "= " + val + ", "
+                    curString += line.argin.name + eq + val + ", "
                 else:
-                    curString += line.argin.name + "= " + val + "_var_, "
-    curString += ")\n"
+                    curString += line.argin.name + eq + val + "_var_, "
+    curString += b[1]+"\n"
     return curString
 
 def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioStart,nodeObjs,pathrem):
@@ -330,7 +376,10 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
     for node in SafeNode:
         # print(pnodes[node.id])
         if "value" in pnodes[node.id]:  # could be done with Nodes, but this seems simpler
-            curString += "v" + str(node.id) + "_var_ =" + str(pnodes[node.id]["value"]) + "\n"
+            if node.kind in ("List","Tuple"):
+                curString += "v" + str(node.id) + "_var_ =" + genStatement(node, VideoStart, AudioStart, pathrem)
+            else:
+                curString += "v" + str(node.id) + "_var_ =" + str(pnodes[node.id]["value"]) + "\n"
         elif node.id in (VideoEnd, AudioEnd):
             val = "video" if node.id == VideoEnd else "audio"
             if not val == pathrem:
@@ -408,6 +457,9 @@ def orderNodes(importantNodes,nodeObjs):
         return []
     return SafeNode
 
+
+
+#In the rewrite I should make a node class, and then make each custom node be a sub class, then I can implement handlers more easily.
 def collectNodes(pnodes,plinks,enforce=True):
     ven, aen,asn,vsn=0,0,0,0
     nodeObjs: dict[int, Node] ={}
@@ -432,11 +484,11 @@ def collectNodes(pnodes,plinks,enforce=True):
         if funcs.get(node["kind"]):
             args=[]
             for arg in funcs[node["kind"]]["args"]:
-                args.append(NodeIn(arg["name"],arg["type"],index))
+                args.append(Argument(arg["name"], arg["type"], index))
                 #print(arg)
             rets = []
             for ret in funcs[node["kind"]]["returns"]:
-                rets.append(NodeOut(ret,index))
+                rets.append(Output(ret, index))
             nodeObjs[index] = Node(node["kind"], args, rets,index)
         elif Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json').is_file():
             with open(Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json'), 'r') as fiel:
@@ -444,31 +496,38 @@ def collectNodes(pnodes,plinks,enforce=True):
             args = []
             #print(custNode)
             for arg in custNode["args"]:
-                args.append(NodeIn(arg, "Unknown", index))
+                args.append(Argument(arg, "Unknown", index))
                 # print(arg)
             rets = []
-            for ret in ("output"):
-                rets.append(NodeOut(ret, index))
+            for ret in ("output",):
+                rets.append(Output(ret, index))
             nodeObjs[index] = Node(node["kind"], args, rets, index)
         else:
             kind = node["kind"]
-            if kind in ("Number", "Integer","Python","List"):
+            if kind in ("Number", "Integer","Python","Any"):
                 args=[]
-                out = [NodeOut("Num",index,value=node["value"])]
+                out = [Output("Num", index, value=node["value"])]
+            elif kind in ("List","Tuple"):
+                args=[]
+                for a in range(node["value"]):
+                    args.append(Argument("", "Element", index))
+                args.append(Argument("+", "Button", index))
+
+                out = [Output("list", index, value=node["value"])]
             elif kind in ("Video End", "Audio End"):
-                args=[NodeIn(kind,"End",index)]
+                args=[Argument(kind, "End", index)]
                 out = []
             elif kind in ("Video Start", "Audio Start"):
                 args = []
-                out = [NodeOut("Start",index,value=kind)]
+                out = [Output("Start", index, value=kind)]
             elif kind in ("Argument","Output"):
                 if enforce:
                     raise RuntimeError("You can not run a function definition")
                 elif kind == "Argument":
                     args = []
-                    out = [NodeOut("Arg", index, value=node["value"])]
+                    out = [Output("Arg", index, value=node["value"])]
                 elif kind == "Output":
-                    args = [NodeIn(kind, "End", index)]
+                    args = [Argument(kind, "End", index)]
                     out = []
 
             else:
@@ -477,13 +536,14 @@ def collectNodes(pnodes,plinks,enforce=True):
                 #print(node["kind"])
             #print(kind)
             nodeObjs[index] = Node(kind, args, out, index)
+            print(nodeObjs[index])
     for index, ((n1,a1), (n2,a2)) in enumerate(plinks):
         #print((n1,a1, n2,a2))
         node1 = nodeObjs[n1]
         node2 = nodeObjs[n2]
         arg1=node1.getarg(a1)
         arg2=node2.getarg(a2)
-        if isinstance(arg1, NodeIn):
+        if isinstance(arg1, Argument):
             linkObj = Line(arg2,arg1)
         else:
             linkObj = Line(arg1, arg2)
@@ -491,6 +551,8 @@ def collectNodes(pnodes,plinks,enforce=True):
 
 
 def run(sender, app_data, user_data):
+    if dpg.get_value("autoShowTerm"):
+        dpg.show_item("Console")
     input_path=dpg.get_value("File Input")
     out_path=dpg.get_value("File Out")
     if not(input_path and out_path):
@@ -534,6 +596,25 @@ def run(sender, app_data, user_data):
     allowShapeChange = dpg.get_value("allowShapeChange")
     p = Process(target=applyFTT, args=(input_path, out_path, runstrV,runstrA,customNodes, expectedMul,gpu_fraction, gpu_prop_for_stor, extrarowspace,decode_chunk, inter_qp,slicedim,allowShapeChange))
     p.start()
+
+    #Not liking how the terminal works
+
+    #def worker():
+    #    try:
+    #        applyFTT(input_path, out_path, runstrV, runstrA, customNodes, expectedMul,
+    #                 gpu_fraction, gpu_prop_for_stor, extrarowspace,
+    #                 decode_chunk, inter_qp, slicedim, allowShapeChange)
+    #        torch.cuda.empty_cache()
+    #    except Exception:
+    #        traceback.print_exc()
+    #    finally:
+    #        gc.collect()
+    #        torch.cuda.empty_cache()
+    #        print("allocated:", torch.cuda.memory_allocated() / 2 ** 20, "MB",
+    #              "reserved:", torch.cuda.memory_reserved() / 2 ** 20, "MB")
+
+
+    #threading.Thread(target=worker, daemon=True).start()
 if __name__ == '__main__':
     def filesel(sender, app_data, user_data):
         print("Sender: ", sender)
@@ -589,22 +670,30 @@ if __name__ == '__main__':
                                         dpg.add_text(s)
                                     with dpg.drag_payload(parent=a, drag_data=func, payload_type="item"):
                                         dpg.add_text(func,color=color)
-                    dpg.add_text("Variables")
+                    dpg.add_text("Special")
                     dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="VarSearch")
                     with dpg.child_window(height=-1,border=True):
                         with dpg.filter_set(tag="VarSearch"):
-                            for stri in ["Python","List","Number", "Integer", "Video Start", "Video End", "Audio Start", "Audio End","Argument","Output","Comment"]:
+                            for stri in SIMPLE_NODES.keys():
                                 with dpg.group(filter_key=stri):
                                     a=dpg.add_text(stri)
                                     with dpg.drag_payload(parent=a, drag_data=stri, payload_type="item"):
                                         a=dpg.add_text(stri,color=(127,127,255))
 
 
-                with dpg.child_window(tag="NodeEditorOuter",drop_callback=drop_cb,payload_type="item"):
-                    with dpg.node_editor(tag="NodeEditor",minimap=True,
-                        callback=link_cb,
-                        delink_callback=delink_cb):
-                        pass
+                with dpg.child_window(tag="NodeEditorOuter",drop_callback=drop_cb,payload_type="item",border=False):
+                    with dpg.group():
+                        with dpg.child_window(tag="Console",label="Console",resizable_y=True,height=200,show=False):
+                            dpg.add_button(label="Clear",callback=lambda: dpg.delete_item("Term", children_only=True))
+                            dpg.add_separator()
+                            with dpg.child_window(tag="Term",horizontal_scrollbar=True):
+                                pass
+                        with dpg.child_window(tag="NodeEditorInner",border=False):
+                            with dpg.node_editor(tag=EDITOR,minimap=True,
+                                callback=link_cb,
+                                delink_callback=delink_cb):
+                                pass
+
                 with dpg.child_window():
                     with dpg.group():
                         with dpg.child_window(height=300, resizable_y=True, border=True):
@@ -640,6 +729,9 @@ if __name__ == '__main__':
                             dpg.add_text("Compression Factor")
                             dpg.add_slider_int(width=-1, tag="inter_qp", default_value=14,min_value=0, max_value=51)
                             dpg.add_checkbox(tag="allowShapeChange",label="ALlow Shape Changes",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Size Increase", show=app_data))
+                            dpg.add_checkbox(tag="showTerm",label="Show Console",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Console", show=app_data))
+                            dpg.add_checkbox(tag="autoShowTerm",label="Auto Show Console",default_value=True)
+
                             with dpg.group(tag="Size Increase",show=False):
                                 dpg.add_text("Expected Size Increase")
                                 dpg.add_slider_float(width=-1,tag="expectedMul",format="%.1f%%",default_value=0,min_value=0,max_value=400)
@@ -653,9 +745,11 @@ def delete_selected(sender=None, app_data=None):
     for node in dpg.get_selected_nodes(EDITOR):
         delNode(node)
 if __name__ == '__main__':
+    #console = GUIConsole.Term("Term")
+    #sys.stdout = console
+    #sys.stderr = GUIConsole.ErrorStream(console)
     with dpg.handler_registry():
         dpg.add_key_press_handler(dpg.mvKey_Delete, callback=delete_selected)
-
     dpg.show_viewport()
     dpg.set_primary_window("main",True)
     def on_load():

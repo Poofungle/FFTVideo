@@ -1,4 +1,4 @@
-class NodeIn():
+class Argument():
     def __init__(self, name, type,nodeid:int,lines:list[Line] = None):
         self.name = name
         self.type = type
@@ -11,7 +11,7 @@ class NodeIn():
         self.lines.append(line)
     def __repr__(self):
         return f'{self.name} with lines {self.lines}'
-class NodeOut():
+class Output():
     def __init__(self,type,nodeid:int,value=None,lines:list[Line] = None):
         self.type = type
         if lines is not None:
@@ -23,7 +23,7 @@ class NodeOut():
     def addline(self,line:Line):
         self.lines.append(line)
 class Node():
-    def __init__(self,kind,inNodes:list[NodeIn],outputs:list[NodeOut],id):
+    def __init__(self, kind, inNodes:list[Argument], outputs:list[Output], id):
         self.kind = kind
         self.inNodes= inNodes
         self.id =id
@@ -63,7 +63,7 @@ class Node():
     def __repr__(self):
         return f'{self.kind} with arguments {self.inNodes}'
 class Line():
-    def __init__(self,argout:NodeOut,argin:NodeIn):
+    def __init__(self, argout:Output, argin:Argument):
         self.argout = argout
         self.argin = argin
         self.argin.addline(self)
