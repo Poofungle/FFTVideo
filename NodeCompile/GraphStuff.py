@@ -28,17 +28,31 @@ class Node():
         self.inNodes= inNodes
         self.id =id
         self.outputs = outputs
+    def genStatement(self):
+        return str(self.id) + " = "+ "Lol Just a test and u suck"
     def getarg(self,index:int):
         if index < len(self.inNodes):
             return self.inNodes[index]
         return self.outputs[index - len(self.inNodes)]
+    def getArgs(self):
+        nodes = []
+        for inn in self.inNodes:
+            for line in inn.lines:
+                nodes.append(line.argout)
+        return nodes
+    def getInCount(self):
+        i = 0
+        for inn in self.inNodes:
+            i+=len(inn.lines)
+        return i
+
     def getOutCount(self):
         i = 0
         for out in self.outputs:
             i+=len(out.lines)
         return i
 
-    def getOutNodes(self):
+    def getOutputs(self):
         nodes = []
         for out in self.outputs:
             for line in out.lines:
@@ -46,18 +60,8 @@ class Node():
         return nodes
 
 
-    def getInCount(self):
-        i = 0
-        for inn in self.inNodes:
-            i+=len(inn.lines)
-        return i
 
-    def getInNodes(self):
-        nodes = []
-        for inn in self.inNodes:
-            for line in inn.lines:
-                nodes.append(line.argout)
-        return nodes
+
 
 
     def __repr__(self):

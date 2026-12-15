@@ -410,7 +410,7 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
                     funcDefs[node.kind]=a
                     funcDefs=relys|funcDefs
             curString += "v" + str(node.id) + "_var_ =" + genStatement(node, VideoStart, AudioStart, pathrem)
-        for inNodei in node.getInNodes():
+        for inNodei in node.getArgs():
             inNode = nodeObjs[inNodei.node]
             nodeCounter[inNode] -= 1
             if nodeCounter[inNode] == 0:
@@ -442,7 +442,7 @@ def orderNodes(importantNodes,nodeObjs):
     while toDoNodes:
         node = toDoNodes.pop()
         SafeNode.append(node)
-        outNodes = node.getOutNodes()
+        outNodes = node.getOutputs()
         for outNode in outNodes:
             nxt = nodeObjs[outNode.node]
             if nxt in nodeCounter:
