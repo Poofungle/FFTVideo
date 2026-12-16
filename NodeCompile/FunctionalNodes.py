@@ -3,6 +3,16 @@ import NodeCompile.NodeParts
 import dearpygui.dearpygui as dpg
 class FunctionalNode(NodeCompile.NodeParts.Node):
 
+    @classmethod
+    def fromParsed(cls,kind,index,node,vals=None):
+        args = []
+        for arg in node["args"]:
+            args.append((arg["name"], arg["type"]))
+        rets = []
+        for ret in node["returns"]:
+            rets.append((ret, ret))
+        return cls(kind,index,args,[(kind,kind)],vals)
+
     default_value = ''
     @classmethod
     def getWidget(cls, vals):

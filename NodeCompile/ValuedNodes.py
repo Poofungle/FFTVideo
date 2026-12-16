@@ -6,6 +6,9 @@ import dearpygui.dearpygui as dpg
 
 class ValuedNode(NodeCompile.NodeParts.Node):
 
+    @classmethod
+    def fromParsed(cls,kind,index,node,vals=None):
+        return cls(kind,index,[],[(kind,kind)],vals)
 
     default_value = ''
     @classmethod
@@ -38,6 +41,29 @@ class DoubleNode(ValuedNode):
         return dpg.add_input_double(width=80,default_value=vals)
 
 class ListNode(ValuedNode):
+
+    def __repr__(self):
+        return f"{self.kind}{self.getRelysOn()} connected to ({[n.node for n in self.getRelyers()]})"
+
+    def getarg(self,index:int):
+        print(index)
+        print(len(self.inputs))
+        if index < len(self.inputs):
+            return self.inputs[index]
+        return self.outputs[index - len(self.inputs)-1]
+
+    @classmethod
+    def fromParsed(cls,kind,index,node,vals=None):
+        args = []
+        for a in range(vals):
+            args.append(("Element", "*"))
+        return cls(kind,index,args,[(kind,kind)],vals)
+
+    def genStatement(self):
+        p1 = ", ".join([out.outId for out in self.outputs])
+        p2 = "["+ ", ".join([out.outId for out in self.getRelysOn()])+"]"
+        return f"{p1} = {p2}"
+
     @classmethod
     def valFromGraph(cls, attributes):
         return len(attributes)-2

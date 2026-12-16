@@ -14,7 +14,7 @@ from pathlib import Path
 
 import GUIConsole
 from NodeCompile import ValuedNodes, FunctionalNodes, NodeParts
-from NodeCompile.NodeParts import Node, Output
+from NodeCompile.NodeParts import Node, Output, Link, Input, StartNode, EndNode, getAllFlaged, clearAllInAll
 
 from main import applyFTT
 
@@ -383,7 +383,8 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
     nodeCounter: dict[Node, int] = {}
     funcDefs: dict[str, str]= {}
     for node in importantNodes:
-        nodeCounter[node] = node.getOutCount()
+        #nodeCounter[node] = node.getOutCount()
+        nodeCounter[node] = node.getRelyersN()
     for node in SafeNode:
         # print(pnodes[node.id])
         if "value" in pnodes[node.id]:  # could be done with Nodes, but this seems simpler
@@ -394,18 +395,18 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
         elif node.id in (VideoEnd, AudioEnd):
             val = "video" if node.id == VideoEnd else "audio"
             if not val == pathrem:
-                if node.inNodes[0].lines[0].argout.node in (VideoStart,AudioStart):
-                    val2 = "video" if node.inNodes[0].lines[0].argout.node == VideoStart else "audio"
+                if node.inputs[0].links[0].output.node.id in (VideoStart,AudioStart):
+                    val2 = "video" if node.inputs[0].links[0].argout.node == VideoStart else "audio"
                     val += "=" + val2
                 else:
-                    val += "=" + "v" + str(node.inNodes[0].lines[0].argout.node) + "_var_\n"
+                    val += "=" + "v" + str(node.inputs[0].links[0].output.node) + "_var_\n"
                 curString += val
             pass
             # curString += "v" + str(node.id) + "=" + node.kind.split(" ")[0] + "\n"
         elif node.kind in funcs:
             curString += "v" + str(node.id) + "_var_ =" +genStatement(node, VideoStart, AudioStart, pathrem)
         elif node.kind == "Output":
-            curString += "return v"+str(node.inNodes[0].lines[0].argout.node) + "_var_"
+            curString += "return v"+str(node.inputs[0].links[0].argout.node) + "_var_"
             break;
         elif Path(CUSTOMS_DIR / f'{node.kind.replace(CUSTOM_PRE, "")}.json').is_file():
             if not funcDefs.get(node.kind):
@@ -422,7 +423,7 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
                     funcDefs=relys|funcDefs
             curString += "v" + str(node.id) + "_var_ =" + genStatement(node, VideoStart, AudioStart, pathrem)
         for inNodei in node.getArgs():
-            inNode = nodeObjs[inNodei.node]
+            inNode = inNodei.node
             nodeCounter[inNode] -= 1
             if nodeCounter[inNode] == 0:
                 if inNode.id not in (VideoEnd,VideoStart,AudioEnd,AudioStart):
@@ -434,10 +435,10 @@ def getImportantNodes(toDoNodes,nodeObjs):
     importantNodes:list[Node]=[]
     while len(toDoNodes) > 0:
         node = toDoNodes.pop()
-        inArgs = node.inNodes
+        inArgs = node.inputs
         for inArg in inArgs:
-            for line in inArg.lines:
-                newnode = nodeObjs[line.argout.node]
+            for line in inArg.links:
+                newnode = line.output.node
                 if newnode not in importantNodes and newnode not in toDoNodes:
                     toDoNodes.append(newnode)
             # print(toDoNodes)
@@ -447,15 +448,17 @@ def getImportantNodes(toDoNodes,nodeObjs):
 def orderNodes(importantNodes,nodeObjs):
     nodeCounter: dict[Node, int] = {}
     for node in importantNodes:
-        nodeCounter[node] = node.getInCount()
+        #nodeCounter[node] = node.getInCount()
+        nodeCounter[node] = node.getRelysOnN()
     toDoNodes = [node for node, deg in nodeCounter.items() if deg == 0]
     SafeNode = []
     while toDoNodes:
         node = toDoNodes.pop()
         SafeNode.append(node)
-        outNodes = node.getOutputs()
+        #outNodes = node.getOutputs()
+        outNodes = node.getRelyers()
         for outNode in outNodes:
-            nxt = nodeObjs[outNode.node]
+            nxt = outNode.node
             if nxt in nodeCounter:
                 nodeCounter[nxt] -= 1
                 if nodeCounter[nxt] == 0:
@@ -469,83 +472,67 @@ def orderNodes(importantNodes,nodeObjs):
     return SafeNode
 
 #In the rewrite I should make a node class, and then make each custom node be a sub class, then I can implement handlers more easily.
-def collectNodes(pnodes,plinks,enforce=True):
+def collectNodes(pnodes,plinks,types):
+    collectedNodes = {}
     ven, aen, asn, vsn=0,0,0,0
     nodeObjs: dict[int, Node] ={}
-    VideoEnd, AudioEnd,VideoStart,AudioStart = None,None,None,None
     for index, node in enumerate(pnodes):
-        if node["kind"] == "Video End":
-            ven+=1
-            VideoEnd = index
-            #print(index,node)
-        if node["kind"] == "Audio End":
-            aen+=1
-            AudioEnd = index
-            #print(index,node)
-        if node["kind"] == "Video Start":
-            vsn+=1
-            VideoStart = index
-            #print(index,node)
-        if node["kind"] == "Audio Start":
-            asn+=1
-            AudioStart = index
-            #print(index,node)
-        if funcs.get(node["kind"]):
-            args=[]
-            for arg in funcs[node["kind"]]["args"]:
-                args.append((arg["name"], arg["type"], index))
-                #print(arg)
-            rets = []
-            for ret in funcs[node["kind"]]["returns"]:
-                rets.append((ret,ret))
-            nodeObjs[index] = Node(node["kind"],index, args, rets)
-        elif Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json').is_file():
-            with open(Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json'), 'r') as fiel:
-                custNode = json.load(fiel)
-            args = []
-            #print(custNode)
-            for arg in custNode["args"]:
-                args.append(Input(arg, "Unknown", index))
-                # print(arg)
-            rets = []
-            for ret in ("output",):
-                rets.append(Output(ret, index))
-            nodeObjs[index] = Node(node["kind"], args, rets, index)
-        else:
-            kind = node["kind"]
-            if kind in ("Number", "Integer","Python","Any"):
-                args=[]
-                out = [Output("Num", index)]
-            elif kind in ("List","Tuple"):
-                args=[]
-                for a in range(node["value"]):
-                    args.append(Output("", "Element", index))
-                args.append(Output("+", "Button", index))
-
-                out = [Output("list", index)]
-            elif kind in ("Video End", "Audio End"):
-                args=[Output(kind, "End", index)]
-                out = []
-            elif kind in ("Video Start", "Audio Start"):
-                args = []
-                out = [Output(node, name, type, index)]
-            elif kind in ("Argument","Output"):
-                if enforce:
-                    raise RuntimeError("You can not run a function definition")
-                elif kind == "Argument":
-                    args = []
-                    out = [Output("Arg", index)]
-                elif kind == "Output":
-                    args = [Input(kind, "End", index)]
-                    out = []
-
+        kind = node["kind"]
+        nodeType = getNode2Class(kind)
+        nodew = nodeType.fromParsed(kind,index,funcs.get(kind),node.get("value"))
+        if nodeType in types:
+            if collectedNodes.get(nodeType):
+                collectedNodes[nodeType].append((index, nodew))
             else:
-                args = []
-                out = []
-                #print(node["kind"])
-            #print(kind)
-            nodeObjs[index] = Node(kind, args, out, index)
-            print(nodeObjs[index])
+                collectedNodes[nodeType] = [(index,nodew)]
+        nodeObjs[index] = nodew
+        #elif Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json').is_file():
+        #    with open(Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json'), 'r') as fiel:
+        #        custNode = json.load(fiel)
+        #    args = []
+        #    #print(custNode)
+        #    for arg in custNode["args"]:
+        #        args.append(Input(arg, "Unknown", index))
+        #        # print(arg)
+        #    rets = []
+        #    for ret in ("output",):
+        #        rets.append(Output(ret, index))
+        #    nodeObjs[index] = Node(node["kind"], args, rets, index)
+        #else:
+        #    kind = node["kind"]
+        #    if kind in ("Number", "Integer","Python","Any"):
+        #        args=[]
+        #        out = [Output("Num", index)]
+        #    elif kind in ("List","Tuple"):
+        #        args=[]
+        #        for a in range(node["value"]):
+        #            args.append(Output("", "Element", index))
+        #        args.append(Output("+", "Button", index))
+#
+        #        out = [Output("list", index)]
+        #    elif kind in ("Video End", "Audio End"):
+        #        args=[Output(kind, "End", index)]
+        #        out = []
+        #    elif kind in ("Video Start", "Audio Start"):
+        #        args = []
+        #        out = [Output(node, name, type, index)]
+        #    elif kind in ("Argument","Output"):
+        #        if enforce:
+        #            raise RuntimeError("You can not run a function definition")
+        #        elif kind == "Argument":
+        #            args = []
+        #            out = [Output("Arg", index)]
+        #        elif kind == "Output":
+        #            args = [Input(kind, "End", index)]
+        #            out = []
+#
+        #    else:
+        #        args = []
+        #        out = []
+        #        #print(node["kind"])
+        #    #print(kind)
+        #    nodeObjs[index] = Node(kind, args, out, index)
+        #    print(nodeObjs[index])
     for index, ((n1,a1), (n2,a2)) in enumerate(plinks):
         #print((n1,a1, n2,a2))
         node1 = nodeObjs[n1]
@@ -556,19 +543,48 @@ def collectNodes(pnodes,plinks,enforce=True):
             linkObj = Link(arg2,arg1)
         else:
             linkObj = Link(arg1, arg2)
-    return nodeObjs, ven, aen,asn,vsn, VideoStart, AudioStart, VideoEnd, AudioEnd
+    return nodeObjs, collectedNodes
 
 
 def run(sender, app_data, user_data):
+    clearAllInAll()
     nodes = dpg.get_item_children(EDITOR, 1) or []
     links = dpg.get_item_children(EDITOR, 0) or []
     pnodes, plinks = parse(nodes,links)
-    nodeObjs, ven, aen, asn, vsn, VideoStart, AudioStart, VideoEnd, AudioEnd = collectNodes(pnodes,plinks)
-    print(nodeObjs[VideoStart])
+    nodeObjs, collectedNodes = collectNodes(pnodes,plinks,(StartNode,EndNode))
+    vsn,ven,asn,aen = 0,0,0,0
+    for i,node in collectedNodes[StartNode]:
+        if node.kind=="Video Start":
+            vsn+=1
+            VideoStart: StartNode = node
+        if node.kind=="Audio Start":
+            asn+=1
+            AudioStart: StartNode = node
+    for i,node in collectedNodes[EndNode]:
+        if node.kind=="Video End":
+            ven+=1
+            VideoEnd: EndNode = node
+        if node.kind=="Audio End":
+            aen+=1
+            AudioEnd: EndNode = node
+    for index, node in collectedNodes.items():
+        print(index,node)
     if not (vsn==1 and asn==1 and ven==1 and aen==1):
         raise ValueError("Must be one and only one of each of the following: Video End, Audio End, Video Start, Audio Start")
-    importantNodesV = getImportantNodes([nodeObjs[VideoEnd]],nodeObjs)
-    importantNodesA = getImportantNodes([nodeObjs[AudioEnd]],nodeObjs)
+    VideoStart.prop()
+    VideoEnd.prop()
+    AudioStart.prop()
+    AudioEnd.prop()
+    videoF = getAllFlaged("Video")
+    for flaged in videoF:
+        if isinstance(flaged,Node):
+            print(flaged.kind)
+    audioF = getAllFlaged("Audio")
+    for flaged in audioF:
+        if isinstance(flaged,Node):
+            print(flaged.kind)
+    importantNodesV = getImportantNodes([VideoEnd],nodeObjs)
+    importantNodesA = getImportantNodes([AudioEnd],nodeObjs)
     SafeNodeV = orderNodes(importantNodesV,nodeObjs)
     SafeNodeA = orderNodes(importantNodesA,nodeObjs)
     runstrV, funcsV = selPath(importantNodesV, pnodes, SafeNodeV, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
