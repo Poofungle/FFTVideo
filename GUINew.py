@@ -13,8 +13,9 @@ from operator import attrgetter
 from pathlib import Path
 
 import GUIConsole
-from NodeCompile import ValuedNodes, FunctionalNodes, NodeParts
-from NodeCompile.NodeParts import Node, Output, Link, Input, StartNode, EndNode, getAllFlaged, clearAllInAll
+from NodeCompile import ValuedNodes, FunctionalNodes, NodeParts, CustomParts
+from NodeCompile.NodeParts import Node, Output, Link, Input, StartNode, EndNode, getAllFlaged, clearAllInAll, \
+    orderNodes, getAllNodeFlaged, compileNodes
 
 from main import applyFTT
 
@@ -22,16 +23,17 @@ from main import applyFTT
 #This may need a full rewrite...
 #That would make the next one a rewrite of a rewrite of a rewrite...
 #                                       (GUI and speed)  (From java->python)
-
+SAVE_DIR = Path("saves")
+SAVE_DIR.mkdir(exist_ok=True)
+CUSTOMS_DIR = Path("customs")
+CUSTOMS_DIR.mkdir(exist_ok=True)
+EDITOR = "NodeEditor"
+CUSTOM_PRE = "user::"
 with open('atens.json', 'r') as file:
     funcs = json.load(file)
+
 if __name__ == '__main__':
-    SAVE_DIR = Path("saves")
-    SAVE_DIR.mkdir(exist_ok=True)
-    CUSTOMS_DIR = Path("customs")
-    CUSTOMS_DIR.mkdir(exist_ok=True)
-    EDITOR = "NodeEditor"
-    CUSTOM_PRE = "user::"
+
 
     def get_object_from_path(dotted_path: str):
         parts = dotted_path.split(".")
@@ -97,14 +99,18 @@ Node2Class = {
     "Video End": NodeParts.EndNode,
     "Audio Start": NodeParts.StartNode,
     "Audio End": NodeParts.EndNode,
-    "List": ValuedNodes.ListNode
+    "List": ValuedNodes.ListNode,
+    "Argument": CustomParts.ArgumentNode,
+    "Output": CustomParts.OutputNode,
+    "Comment": CustomParts.CommentNode,
+
 }
 
 def getNode2Class(kind):
     if kind in Node2Class:
         return Node2Class[kind]
     elif CUSTOM_PRE in kind:
-        pass
+        return FunctionalNodes.CustomNode
     else:
         return FunctionalNodes.FunctionalNode
 
@@ -236,24 +242,26 @@ def save_selected(sender, app_data, user_data):
         return
     saved_nodes, saved_links = parse(nodes, links)
     #print(saved_nodes,saved_links)
-    outs = 0
-    output = 0
+    stink = 0
+    rets = []
     args=[]
     for n,saved_node in enumerate(saved_nodes):
-        if saved_node["kind"] == "Output":
-            outs+=1
-            output = n
-        if saved_node["kind"] == "Argument":
+        kind = getNode2Class(saved_node["kind"])
+        if kind is CustomParts.OutputNode:
+            rets.append(saved_node["value"])
+        elif kind is CustomParts.ArgumentNode:
             args.append(saved_node["value"])
+        elif kind is NodeParts.StartNode or kind is NodeParts.EndNode:
+            stink +=1
 
-    if outs == 1:
+    if stink == 0:
         #print(output)
         with dpg.window(label="???", width=600, height=400,on_close=lambda s: dpg.delete_item(s)) as win:
             dpg.add_text("Would you like to save as a custom node?")
             with dpg.group(horizontal=True):
                 dpg.add_button(
                     label="Yes",
-                    callback=lambda: (save(name, saved_nodes, saved_links, CUSTOMS_DIR,args),
+                    callback=lambda: (save(name, saved_nodes, saved_links, CUSTOMS_DIR,args,rets),
                                       dpg.delete_item(win))
                 )
                 dpg.add_button(
@@ -265,10 +273,10 @@ def save_selected(sender, app_data, user_data):
         save(name, saved_nodes, saved_links, SAVE_DIR)
         #with open(SAVE_DIR / f"{name}.json", "w") as f:
         #    json.dump({"nodes":saved_nodes,"links":saved_links}, f)
-def save(name,saved_nodes,saved_links,SAVE_DIRs,args = None):
+def save(name,saved_nodes,saved_links,SAVE_DIRs,args = None,rets=None):
     with open(SAVE_DIRs / f"{name}.json", "w") as f:
         if args:
-            json.dump({"nodes": saved_nodes, "links": saved_links,"args":args}, f)
+            json.dump({"nodes": saved_nodes, "links": saved_links,"args":args,"rets":rets}, f)
         else:
             json.dump({"nodes": saved_nodes, "links": saved_links}, f)
         refresh_saved()
@@ -431,45 +439,6 @@ def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioSta
                     curString += "del " + val + "\n"
     return curString, funcDefs
 
-def getImportantNodes(toDoNodes,nodeObjs):
-    importantNodes:list[Node]=[]
-    while len(toDoNodes) > 0:
-        node = toDoNodes.pop()
-        inArgs = node.inputs
-        for inArg in inArgs:
-            for line in inArg.links:
-                newnode = line.output.node
-                if newnode not in importantNodes and newnode not in toDoNodes:
-                    toDoNodes.append(newnode)
-            # print(toDoNodes)
-        importantNodes.append(node)
-    return importantNodes
-
-def orderNodes(importantNodes,nodeObjs):
-    nodeCounter: dict[Node, int] = {}
-    for node in importantNodes:
-        #nodeCounter[node] = node.getInCount()
-        nodeCounter[node] = node.getRelysOnN()
-    toDoNodes = [node for node, deg in nodeCounter.items() if deg == 0]
-    SafeNode = []
-    while toDoNodes:
-        node = toDoNodes.pop()
-        SafeNode.append(node)
-        #outNodes = node.getOutputs()
-        outNodes = node.getRelyers()
-        for outNode in outNodes:
-            nxt = outNode.node
-            if nxt in nodeCounter:
-                nodeCounter[nxt] -= 1
-                if nodeCounter[nxt] == 0:
-                    toDoNodes.append(nxt)
-            else:
-                print("Skipped",nxt)
-
-    if (len(SafeNode) != len(importantNodes)):
-        print("Loop Found")
-        return []
-    return SafeNode
 
 #In the rewrite I should make a node class, and then make each custom node be a sub class, then I can implement handlers more easily.
 def collectNodes(pnodes,plinks,types):
@@ -553,6 +522,7 @@ def run(sender, app_data, user_data):
     pnodes, plinks = parse(nodes,links)
     nodeObjs, collectedNodes = collectNodes(pnodes,plinks,(StartNode,EndNode))
     vsn,ven,asn,aen = 0,0,0,0
+    #Technically we could have more than two channels now, not sure what to do with that extra ability yet.
     for i,node in collectedNodes[StartNode]:
         if node.kind=="Video Start":
             vsn+=1
@@ -567,28 +537,32 @@ def run(sender, app_data, user_data):
         if node.kind=="Audio End":
             aen+=1
             AudioEnd: EndNode = node
-    for index, node in collectedNodes.items():
-        print(index,node)
+    #for index, node in collectedNodes.items():
+    #    print(index,node)
     if not (vsn==1 and asn==1 and ven==1 and aen==1):
         raise ValueError("Must be one and only one of each of the following: Video End, Audio End, Video Start, Audio Start")
     VideoStart.prop()
     VideoEnd.prop()
     AudioStart.prop()
     AudioEnd.prop()
-    videoF = getAllFlaged("Video")
+    print("_____")
+    videoF = getAllNodeFlaged("Video")
     for flaged in videoF:
         if isinstance(flaged,Node):
             print(flaged.kind)
-    audioF = getAllFlaged("Audio")
+    print("_____")
+    audioF = getAllNodeFlaged("Audio")
     for flaged in audioF:
         if isinstance(flaged,Node):
             print(flaged.kind)
-    importantNodesV = getImportantNodes([VideoEnd],nodeObjs)
-    importantNodesA = getImportantNodes([AudioEnd],nodeObjs)
-    SafeNodeV = orderNodes(importantNodesV,nodeObjs)
-    SafeNodeA = orderNodes(importantNodesA,nodeObjs)
-    runstrV, funcsV = selPath(importantNodesV, pnodes, SafeNodeV, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
-    runstrA, funcsA = selPath(importantNodesA, pnodes, SafeNodeA, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "video")
+    #importantNodesV = getImportantNodes([VideoEnd],nodeObjs)
+    #importantNodesA = getImportantNodes([AudioEnd],nodeObjs)
+    SafeNodeV = orderNodes(videoF,"Video")
+    SafeNodeA = orderNodes(audioF,"Audio")
+    print([node.kind for node in SafeNodeV])
+    print(compileNodes(SafeNodeV,"Video"))
+    runstrV, funcsV = selPath(videoF, pnodes, SafeNodeV, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
+    runstrA, funcsA = selPath(audioF, pnodes, SafeNodeA, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "video")
     print("Video Run")
 
     print(runstrV)

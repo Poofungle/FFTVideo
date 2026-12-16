@@ -25,9 +25,8 @@ class ValuedNode(NodeCompile.NodeParts.Node):
     def valFromGraph(cls, attributes):
         return dpg.get_value(dpg.get_item_children(attributes[0], 1)[0])
 
-    def genStatement(self):
-        return f"v{self.id}_var_ = {self.value}"
-
+    def genP2(self,flag):
+        return f'{self.value}'
 class IntegerNode(ValuedNode):
     default_value = 0
     @classmethod
@@ -59,10 +58,8 @@ class ListNode(ValuedNode):
             args.append(("Element", "*"))
         return cls(kind,index,args,[(kind,kind)],vals)
 
-    def genStatement(self):
-        p1 = ", ".join([out.outId for out in self.outputs])
-        p2 = "["+ ", ".join([out.outId for out in self.getRelysOn()])+"]"
-        return f"{p1} = {p2}"
+    def genP2(self,flag):
+        return "["+ ", ".join([out.outId for out in self.getRelysOn(flag)])+"]"
 
     @classmethod
     def valFromGraph(cls, attributes):

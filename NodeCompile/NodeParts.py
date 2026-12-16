@@ -12,7 +12,44 @@ def getAllFlaged(kind):
             flaged.append(nodeOrLink)
     return flaged
 
+def getAllNodeFlaged(kind):
+    flaged = []
+    for nodeOrLink in allInAll:
+        if isinstance(nodeOrLink,Node):
+            if hasFlag(nodeOrLink,kind):
+                flaged.append(nodeOrLink)
+    return flaged
+
+
+def compileNodes(orderedNodes, flag):
+    remaining = {}
+    for node in orderedNodes:
+        for out in node.outputs:
+            i=0
+            for l in out.links:
+                if hasFlag(l, flag):
+                    i+=1
+            remaining[out]=i
+    lines = []
+    for node in orderedNodes:
+        lines.append(node.genStatement(flag))
+        dead = []
+        for out in node.getRelysOn(flag):
+            remaining[out] -= 1
+            if remaining[out] == 0 and out.outId not in dead:
+                dead.append(out.outId)
+        #Don't keep things that are unused
+        for out in node.outputs:
+            if remaining.get(out) == 0 and out.outId not in dead:
+                dead.append(out.outId)
+        if dead:
+            lines.append("del " + ", ".join(dead))
+    return "\n".join(lines)
+
+
 def hasFlag(nodeOrLink,kind):
+    if kind is None:
+        return True
     if len(nodeOrLink.flagdown) == 0 or len(nodeOrLink.flagup) == 0:
         if kind in nodeOrLink.flagdown or kind in nodeOrLink.flagup:
             return True
@@ -20,6 +57,31 @@ def hasFlag(nodeOrLink,kind):
         if kind in nodeOrLink.flagdown & nodeOrLink.flagup:
             return True
     return False
+
+def orderNodes(importantNodes,flag):
+    nodeCounter: dict[Node, int] = {}
+    for node in importantNodes:
+        nodeCounter[node] = node.getRelysOnN(flag)
+    toDoNodes = [node for node, deg in nodeCounter.items() if deg == 0]
+    SafeNode = []
+    while toDoNodes:
+        node = toDoNodes.pop()
+        SafeNode.append(node)
+        #outNodes = node.getOutputs()
+        outNodes = node.getRelyers(flag)
+        for outNode in outNodes:
+            nxt = outNode.node
+            if nxt in nodeCounter:
+                nodeCounter[nxt] -= 1
+                if nodeCounter[nxt] == 0:
+                    toDoNodes.append(nxt)
+            else:
+                print("Skipped",nxt)
+    if (len(SafeNode) != len(importantNodes)):
+        print("Loop Found")
+        return []
+    return SafeNode
+
 class Socket:
     def __init__(self, node: Node, name: str, type: str, direction: str, index: int):
         self.node: Node = node
@@ -42,7 +104,7 @@ class Output(Socket):
         super().__init__(node, name, type, "output", index)
     @property
     def outId(self) -> str:
-        return f"v{self.node.id}_var_{self.index}"
+        return f"v{self.node.id}_o{self.index}"
 
 
 class Link:
@@ -98,44 +160,91 @@ class Node:
         ]
         allInAll.append(self)
 
-    def genStatement(self,flag) -> str:
-        return "#Not implemented yet"
+    def genP1(self, flag):
+        p1 = ", ".join([out.outId for out in self.outputs])
+        return p1
 
-    def getRelyersN(self):
+    def genP2(self, flag):
+        return f'Not defined yet {self.kind}'
+
+    def genStatement(self, flag) -> str:
+        return f"{self.genP1(flag)} = {self.genP2(flag)}"
+
+    def getRelyersN(self,flag=None):
+        if flag:
+            i = 0
+            for out in self.outputs:
+                for line in out.links:
+                    if hasFlag(line, flag):
+                        i += 1
+            return i
         i = 0
         for out in self.outputs:
             i += len(out.links)
         return i
 
-    def getRelyers(self):
+
+    def getRelyers(self,flag=None):
+        if flag:
+            outputss = []
+            for out in self.outputs:
+                for line in out.links:
+                    if hasFlag(line, flag):
+                        outputss.append(line.input)
+            return outputss
         outputss = []
         for out in self.outputs:
             for line in out.links:
                 outputss.append(line.input)
         return outputss
 
-    def getRelysOnN(self):
+    def getRelysOnN(self,flag=None):
+        if flag:
+            i = 0
+            for inn in self.inputs:
+                for line in inn.links:
+                    if hasFlag(line, flag):
+                        i += 1
+            return i
         i = 0
         for inn in self.inputs:
             i += len(inn.links)
         return i
 
-    def getRelysOn(self):
+    def getRelysOn(self,flag=None,getLines=False):
+        if flag:
+            inputss = []
+            for inn in self.inputs:
+                for line in inn.links:
+                    if hasFlag(line, flag):
+                        if getLines:
+                            inputss.append(line)
+                        else:
+                            inputss.append(line.output)
+            return inputss
         inputss = []
         for inn in self.inputs:
             for line in inn.links:
-                inputss.append(line.output)
+                if getLines:
+                    inputss.append(line)
+                else:
+                    inputss.append(line.output)
         return inputss
 
 class StartNode(Node):
-    def prop(self):
 
+    def genP2(self, flag):
+        return f'{self.kind.split(" ")[0].lower()}'
+
+    def prop(self):
         touse = {self.value} if self.value else {self.kind.split(" ")[0]}
         print(touse)
         toDoNodes: list[Node] = [self]
         exploredNodes = set()
         while len(toDoNodes) > 0:
             nnode = toDoNodes.pop()
+
+            exploredNodes.add(nnode)
             nnode.flagdown = nnode.flagdown | touse
             for out in nnode.outputs:
                 for line in out.links:
@@ -153,12 +262,21 @@ class StartNode(Node):
         t = kind.split(" ")[0].capitalize()
         return [(lambda: dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output), lambda: dpg.add_text(t))]
 class EndNode(Node):
+    def genP1(self, flag):
+        return f'{self.kind.split(" ")[0].lower()}'
+
+    def genP2(self, flag):
+        if len(self.getRelysOn(flag))!=1:
+            raise RuntimeError("Two inputs with same channel going to same end")
+        return f'{self.getRelysOn(flag)[0].outId}'
+
     def prop(self):
         touse = {self.value} if self.value else {self.kind.split(" ")[0]}
         toDoNodes: list[Node] = [self]
         exploredNodes = set()
         while len(toDoNodes) > 0:
             nnode = toDoNodes.pop()
+            exploredNodes.add(nnode)
             nnode.flagup = nnode.flagup | touse
             for inn in nnode.inputs:
                 for line in inn.links:

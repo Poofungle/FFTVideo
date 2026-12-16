@@ -15,7 +15,7 @@ for s in schemas:
         print(s.name)
         continue
     op_key = f"{s.name}.{s.overload_name}" if s.overload_name else s.name
-    if len(s.returns)==1 and not(s.name.split("::")[1][0]=="_" and not s.name.split("::")[1][1]=="_"):
+    if len(s.returns)>=1 and not(s.name.split("::")[1][0]=="_" and not s.name.split("::")[1][1]=="_"):
         #if not any(sub in op_key for sub in ("grad","backward")):
             parsed_ops[op_key] = {
               "args": [
