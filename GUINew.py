@@ -14,8 +14,8 @@ from pathlib import Path
 
 import GUIConsole
 from NodeCompile import ValuedNodes, FunctionalNodes, NodeParts, CustomParts
-from NodeCompile.NodeParts import Node, Output, Link, Input, StartNode, EndNode, getAllFlaged, clearAllInAll, \
-    orderNodes, getAllNodeFlaged, compileNodes
+from NodeCompile.NodeParts import Node, Output, Link, Input, StartNode, EndNode, \
+    orderNodes, compileNodes, custNodeDefs, clea2Set, Graph
 
 from main import applyFTT
 
@@ -61,26 +61,17 @@ def link_cb(sender, app_data):
     input_pin = app_data[1]
     links = dpg.get_item_children(sender, slot=0) or []
 
-    for link in links:
-        cfg = dpg.get_item_configuration(link)
-        if cfg["attr_1"] == input_pin or cfg["attr_2"] == input_pin:
-            if not(dpg.get_item_label(dpg.get_item_parent(app_data[0])) in ["Audio Start", "Video Start"]):
-                dpg.delete_item(link)
-
+    if not dpg.is_key_down(dpg.mvKey_ModShift):
+        if not (dpg.get_item_label(dpg.get_item_parent(app_data[0])) in ["Audio Start", "Video Start"]):
+            for link in links:
+                cfg = dpg.get_item_configuration(link)
+                if cfg["attr_1"] == input_pin or cfg["attr_2"] == input_pin:
+                    dpg.delete_item(link)
     dpg.add_node_link(app_data[0], app_data[1], parent=sender)
 
 def delink_cb(sender, app_data):
     dpg.delete_item(app_data)
 
-
-def inLinePython():
-    with dpg.child_window(resizable_x=True,resizable_y=True,width=100,height=30):
-        dpg.add_input_text(
-            multiline=True,
-            width=-1,
-            height=-1,
-            tab_input=True
-        )
 
 def delNode(node):
     attrs = set(dpg.get_item_children(node, 1))
@@ -114,72 +105,12 @@ def getNode2Class(kind):
     else:
         return FunctionalNodes.FunctionalNode
 
-
-
-if __name__ == '__main__':
-
-
-    SIMPLE_NODES = {
-        "Number":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_double(width=80))],
-        "Any":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_text(width=80,hint="[0,1,2]"))],
-        "List":      [(dpg.mvNode_Attr_Input, 0),(dpg.mvNode_Attr_Static,lambda: dpg.add_button(label="+ Add item", callback=0)),(dpg.mvNode_Attr_Output, lambda: dpg.add_text("list"))],
-        "Argument":      [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_text(width=80,hint="Name for your argument"))],
-        "Output":      [(dpg.mvNode_Attr_Input, lambda: dpg.add_text("Output"))],
-        "Comment":      [(dpg.mvNode_Attr_Static, inLinePython)],
-        "Python":      [(dpg.mvNode_Attr_Output, inLinePython)],
-        "Integer":     [(dpg.mvNode_Attr_Output, lambda: dpg.add_input_int(width=80))],
-        "Video Start": [(dpg.mvNode_Attr_Output, lambda: dpg.add_text("Video"))],
-        "Video End":   [(dpg.mvNode_Attr_Input,  lambda: dpg.add_text("Video"))],
-        "Audio Start": [(dpg.mvNode_Attr_Output, lambda: dpg.add_text("Audio"))],
-        "Audio End":   [(dpg.mvNode_Attr_Input,  lambda: dpg.add_text("Audio"))],
-    }
-
 def create_node(kind, pos,val=None):
     nodeGen = getNode2Class(kind).genGraphNode(vals=val,kind=kind)
     with dpg.node(label=kind, parent=EDITOR, pos=pos) as node:
         for att, poofungle in nodeGen:
             with att():
                 poofungle()
-    return node
-    if True:
-        if CUSTOM_PRE in kind:
-            with open(CUSTOMS_DIR / f"{kind.split(CUSTOM_PRE)[1]}.json") as f:
-                data = json.load(f)
-                for nodeEntry in data["nodes"]:
-                    type = nodeEntry["kind"]
-                    if type == "Argument":
-                        with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input,shape=dpg.mvNode_PinShape_CircleFilled):
-                            dpg.add_text(nodeEntry["value"])
-                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output):
-                    dpg.add_text("output")
-                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Static):
-                    dpg.add_button(label="Explode",callback=lambda: (drop_cb(0,"(LoadNSave)"+kind.split(CUSTOM_PRE)[1],0),delNode(node)))
-        elif kind in SIMPLE_NODES:
-            if kind in ("List", "Tuple"):
-                widgets = SIMPLE_NODES[kind]
-                attType, widget = widgets[0]
-                with dpg.node_attribute(attribute_type=attType):
-                    widget(v)
-                for attType, widget in widgets[1:]:
-                    with dpg.node_attribute(attribute_type=attType):
-                        widget()
-            else:
-                widgets = SIMPLE_NODES[kind]
-                for attType, widget in widgets:
-                    with dpg.node_attribute(attribute_type=attType):
-                        widget()
-        else:
-            funcn = kind
-            for i, arg in enumerate(funcs[funcn]["args"]):
-                if arg["required"]:
-                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, shape=dpg.mvNode_PinShape_CircleFilled):
-                        dpg.add_text(arg["name"])
-                else:
-                    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Input, shape=dpg.mvNode_PinShape_Circle):
-                        dpg.add_text(arg["name"])
-            for i, out in enumerate(funcs[funcn]["returns"]):
-                with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output):
-                    dpg.add_text(f"-> {out}")
     return node
 
 
@@ -195,17 +126,6 @@ def parse(nodes,links):
         val = getNode2Class(kind).valFromGraph(atts)
         if val is not None:
             saved_node["value"] = val
-        #if kind in ("Number", "Integer","Any","Argument"):
-        #    widget = dpg.get_item_children(atts[0], 1)[0]
-        #    saved_node["value"] = dpg.get_value(widget)
-        #if kind in ("Python", "Comment"):
-        #    widget = dpg.get_item_children(dpg.get_item_children(atts[0], 1)[0],1)[0]
-        #    saved_node["value"] = dpg.get_value(widget)
-        #if kind in ("Tuple", "List"):
-        #    saved_node["value"] = len(atts)-2
-        #if kind in ("Argument", "Output"):
-        #    raise ValueError("You can not run a function definition")
-
         saved_nodes.append(saved_node)
     saved_links = []
     for linkindex, link in enumerate(links):
@@ -214,25 +134,6 @@ def parse(nodes,links):
         if a1 in attlookup and a2 in attlookup:  # Don't include broken nodes
             saved_links.append([attlookup[a1], attlookup[a2]])  # (Node index, attributes index) -> other end
     return saved_nodes, saved_links
-
-
-def genCustNode(pnodes,plinks,output,name):
-    nodeObjs, _, _, _, _, _, _, _, _ = collectNodes(pnodes, plinks, False)
-    importantNodes = getImportantNodes([nodeObjs[output]], nodeObjs)
-    args = []
-    for node in importantNodes:
-        if node.kind == "Argument":
-            args.append(node.outputs[0].value)
-    # print([nodeObjs[a.node] for a in nodeObjs[VideoEnd].getInNodes()])
-    SafeNode = orderNodes(importantNodes, nodeObjs)
-    # Could likely just use negative number but ill worry about that later
-    runstr, relieson = selPath(importantNodes, pnodes, SafeNode, math.inf, math.inf, math.inf, math.inf, nodeObjs, "___")
-    funcdef = "def customNode" + name + "(" + ", ".join(str(arg) for arg in args) + "):"
-    for line in runstr.split("\n"):
-        funcdef += "\n\t" + line
-    #print(funcdef)
-    print(relieson)
-    return funcdef, args, relieson
 
 def save_selected(sender, app_data, user_data):
     name = dpg.get_value("SaveName")
@@ -295,14 +196,6 @@ def load_saved(file, pos,custom=False):
         kind = nodeEntry["kind"]
         val = nodeEntry.get("value",None)
         node = create_node(kind,nodePos,val)
-        #node=create_node(kind, nodePos,nodeEntry.get("value",1))
-        #if kind in ("Number", "Integer", "Any","Argument") and "value" in nodeEntry:
-        #    att = dpg.get_item_children(node,1)[0]
-        #    dpg.set_value(dpg.get_item_children(att, 1)[0],nodeEntry["value"])
-        #if kind in ("Python","Comment"):
-        #    att = dpg.get_item_children(dpg.get_item_children(node, 1)[0],1)[0]
-        #    if "value" in nodeEntry:
-        #        dpg.set_value(dpg.get_item_children(att, 1)[0], nodeEntry["value"])
         nodes.append(node)
     for linkEntry in data["links"]:
         attA = dpg.get_item_children(nodes[linkEntry[0][0]], 1)[linkEntry[0][1]]
@@ -358,90 +251,10 @@ def opentextbox(sender, app_data, user_data):
     with dpg.window(label="Doc String",width=600,height=400,on_close=lambda s: dpg.delete_item(s)):
         dpg.add_text(getDoc(user_data.split(".")[0].replace("fft_","fft.").replace("linalg_","linalg.").replace("special_","special.").replace("aten::","torch.")),wrap=0)
 
-def genStatement(node,VideoStart,AudioStart,pathrem):
-    curString=""
-    b = ["(",")"]
-    eq="= "
-    if CUSTOM_PRE in node.kind:
-        op = "customNode"+node.kind.replace(CUSTOM_PRE, "").replace(" ","_")
-    elif node.kind in ("List","Tuple"):
-        op = ""
-        eq=""
-        if node.kind == "List":
-            b=["[","]"]
-    else:
-        op = "torch.ops." + node.kind.replace("::", ".")
-    curString += op + b[0]
-    for iN in node.inNodes:
-        for line in iN.lines:
-            #print(line)
-            #print(line.argout.node)
-            val = "video" if line.argout.node == VideoStart else "audio" if line.argout.node == AudioStart else "v" + str(
-                line.argout.node)
-            if not val == pathrem:
-                if val == "video" or val == "audio":
-                    curString += line.argin.name + eq + val + ", "
-                else:
-                    curString += line.argin.name + eq + val + "_var_, "
-    curString += b[1]+"\n"
-    return curString
-
-def selPath(importantNodes,pnodes,SafeNode,VideoEnd,AudioEnd,VideoStart,AudioStart,nodeObjs,pathrem):
-    curString=""
-    nodeCounter: dict[Node, int] = {}
-    funcDefs: dict[str, str]= {}
-    for node in importantNodes:
-        #nodeCounter[node] = node.getOutCount()
-        nodeCounter[node] = node.getRelyersN()
-    for node in SafeNode:
-        # print(pnodes[node.id])
-        if "value" in pnodes[node.id]:  # could be done with Nodes, but this seems simpler
-            if node.kind in ("List","Tuple"):
-                curString += "v" + str(node.id) + "_var_ =" + genStatement(node, VideoStart, AudioStart, pathrem)
-            else:
-                curString += "v" + str(node.id) + "_var_ =" + str(pnodes[node.id]["value"]) + "\n"
-        elif node.id in (VideoEnd, AudioEnd):
-            val = "video" if node.id == VideoEnd else "audio"
-            if not val == pathrem:
-                if node.inputs[0].links[0].output.node.id in (VideoStart,AudioStart):
-                    val2 = "video" if node.inputs[0].links[0].argout.node == VideoStart else "audio"
-                    val += "=" + val2
-                else:
-                    val += "=" + "v" + str(node.inputs[0].links[0].output.node) + "_var_\n"
-                curString += val
-            pass
-            # curString += "v" + str(node.id) + "=" + node.kind.split(" ")[0] + "\n"
-        elif node.kind in funcs:
-            curString += "v" + str(node.id) + "_var_ =" +genStatement(node, VideoStart, AudioStart, pathrem)
-        elif node.kind == "Output":
-            curString += "return v"+str(node.inputs[0].links[0].argout.node) + "_var_"
-            break;
-        elif Path(CUSTOMS_DIR / f'{node.kind.replace(CUSTOM_PRE, "")}.json').is_file():
-            if not funcDefs.get(node.kind):
-                with open(Path(CUSTOMS_DIR / f'{node.kind.replace(CUSTOM_PRE, "")}.json'), 'r') as fiel:
-                    custNode = json.load(fiel)
-                    filenodes = custNode["nodes"]
-                    filelinks = custNode["links"]
-                    output = None
-                    for d,filenode in enumerate(filenodes):
-                        if filenode["kind"] == "Output":
-                            output = d
-                    a,_,relys=genCustNode(filenodes,filelinks,output,node.kind.replace(CUSTOM_PRE, "").replace(" ","_"))
-                    funcDefs[node.kind]=a
-                    funcDefs=relys|funcDefs
-            curString += "v" + str(node.id) + "_var_ =" + genStatement(node, VideoStart, AudioStart, pathrem)
-        for inNodei in node.getArgs():
-            inNode = inNodei.node
-            nodeCounter[inNode] -= 1
-            if nodeCounter[inNode] == 0:
-                if inNode.id not in (VideoEnd,VideoStart,AudioEnd,AudioStart):
-                    val = "v" + str(inNode.id) + "_var_"
-                    curString += "del " + val + "\n"
-    return curString, funcDefs
-
 
 #In the rewrite I should make a node class, and then make each custom node be a sub class, then I can implement handlers more easily.
 def collectNodes(pnodes,plinks,types):
+    g = Graph()
     collectedNodes = {}
     ven, aen, asn, vsn=0,0,0,0
     nodeObjs: dict[int, Node] ={}
@@ -455,53 +268,9 @@ def collectNodes(pnodes,plinks,types):
             else:
                 collectedNodes[nodeType] = [(index,nodew)]
         nodeObjs[index] = nodew
-        #elif Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json').is_file():
-        #    with open(Path(CUSTOMS_DIR/f'{node["kind"].replace(CUSTOM_PRE,"")}.json'), 'r') as fiel:
-        #        custNode = json.load(fiel)
-        #    args = []
-        #    #print(custNode)
-        #    for arg in custNode["args"]:
-        #        args.append(Input(arg, "Unknown", index))
-        #        # print(arg)
-        #    rets = []
-        #    for ret in ("output",):
-        #        rets.append(Output(ret, index))
-        #    nodeObjs[index] = Node(node["kind"], args, rets, index)
-        #else:
-        #    kind = node["kind"]
-        #    if kind in ("Number", "Integer","Python","Any"):
-        #        args=[]
-        #        out = [Output("Num", index)]
-        #    elif kind in ("List","Tuple"):
-        #        args=[]
-        #        for a in range(node["value"]):
-        #            args.append(Output("", "Element", index))
-        #        args.append(Output("+", "Button", index))
-#
-        #        out = [Output("list", index)]
-        #    elif kind in ("Video End", "Audio End"):
-        #        args=[Output(kind, "End", index)]
-        #        out = []
-        #    elif kind in ("Video Start", "Audio Start"):
-        #        args = []
-        #        out = [Output(node, name, type, index)]
-        #    elif kind in ("Argument","Output"):
-        #        if enforce:
-        #            raise RuntimeError("You can not run a function definition")
-        #        elif kind == "Argument":
-        #            args = []
-        #            out = [Output("Arg", index)]
-        #        elif kind == "Output":
-        #            args = [Input(kind, "End", index)]
-        #            out = []
-#
-        #    else:
-        #        args = []
-        #        out = []
-        #        #print(node["kind"])
-        #    #print(kind)
-        #    nodeObjs[index] = Node(kind, args, out, index)
-        #    print(nodeObjs[index])
+        g.allInAll.append(nodew)
+
+
     for index, ((n1,a1), (n2,a2)) in enumerate(plinks):
         #print((n1,a1, n2,a2))
         node1 = nodeObjs[n1]
@@ -512,17 +281,25 @@ def collectNodes(pnodes,plinks,types):
             linkObj = Link(arg2,arg1)
         else:
             linkObj = Link(arg1, arg2)
-    return nodeObjs, collectedNodes
+        g.allInAll.append(linkObj)
+
+
+
+    return nodeObjs, collectedNodes,g
 
 
 def run(sender, app_data, user_data):
-    clearAllInAll()
+    clea2Set()
+    input_path=dpg.get_value("File Input")
+    out_path=dpg.get_value("File Out")
+    if not(input_path and out_path):
+        return
     nodes = dpg.get_item_children(EDITOR, 1) or []
     links = dpg.get_item_children(EDITOR, 0) or []
     pnodes, plinks = parse(nodes,links)
-    nodeObjs, collectedNodes = collectNodes(pnodes,plinks,(StartNode,EndNode))
+    nodeObjs, collectedNodes,g = collectNodes(pnodes,plinks,(StartNode,EndNode))
     vsn,ven,asn,aen = 0,0,0,0
-    #Technically we could have more than two channels now, not sure what to do with that extra ability yet.
+    #Technically we could have more than two channels now, not sure what to do with that ability yet.
     for i,node in collectedNodes[StartNode]:
         if node.kind=="Video Start":
             vsn+=1
@@ -537,49 +314,30 @@ def run(sender, app_data, user_data):
         if node.kind=="Audio End":
             aen+=1
             AudioEnd: EndNode = node
-    #for index, node in collectedNodes.items():
-    #    print(index,node)
     if not (vsn==1 and asn==1 and ven==1 and aen==1):
         raise ValueError("Must be one and only one of each of the following: Video End, Audio End, Video Start, Audio Start")
     VideoStart.prop()
     VideoEnd.prop()
     AudioStart.prop()
     AudioEnd.prop()
-    print("_____")
-    videoF = getAllNodeFlaged("Video")
-    for flaged in videoF:
-        if isinstance(flaged,Node):
-            print(flaged.kind)
-    print("_____")
-    audioF = getAllNodeFlaged("Audio")
-    for flaged in audioF:
-        if isinstance(flaged,Node):
-            print(flaged.kind)
-    #importantNodesV = getImportantNodes([VideoEnd],nodeObjs)
-    #importantNodesA = getImportantNodes([AudioEnd],nodeObjs)
+    videoF = g.getAllNodeFlaged("Video")
+    audioF = g.getAllNodeFlaged("Audio")
     SafeNodeV = orderNodes(videoF,"Video")
     SafeNodeA = orderNodes(audioF,"Audio")
-    print([node.kind for node in SafeNodeV])
-    print(compileNodes(SafeNodeV,"Video"))
-    runstrV, funcsV = selPath(videoF, pnodes, SafeNodeV, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "audio")
-    runstrA, funcsA = selPath(audioF, pnodes, SafeNodeA, VideoEnd, AudioEnd, VideoStart, AudioStart, nodeObjs, "video")
-    print("Video Run")
 
+    print("_________")
+    print("Video String")
+    runstrV = compileNodes(SafeNodeV,"Video")
     print(runstrV)
-    print("Audio Run")
-
+    print("_________")
+    print("Audio String")
+    runstrA = compileNodes(SafeNodeA,"Audio")
     print(runstrA)
-    #return
-    customNodes = ""
-    seen = set()
-
-    for val in list(funcsA.values()) + list(funcsV.values()):
-        if val not in seen:
-            customNodes += val + "\n"
-            seen.add(val)
-    print("Shared Functions")
-
+    print("_________")
+    print("Custom String")
+    customNodes="\n".join(custNodeDefs.values())
     print(customNodes)
+
     expectedMul = dpg.get_value("expectedMul")/100
     gpu_fraction = dpg.get_value("gpu_fraction")/100
     gpu_prop_for_stor = dpg.get_value("gpu_prop_for_stor")/100
@@ -588,6 +346,10 @@ def run(sender, app_data, user_data):
     inter_qp = dpg.get_value("inter_qp")
     slicedim = dpg.get_value("slicedim")
     allowShapeChange = dpg.get_value("allowShapeChange")
+
+    p = Process(target=applyFTT, args=(input_path, out_path, runstrV,runstrA,customNodes, expectedMul,gpu_fraction, gpu_prop_for_stor, extrarowspace,decode_chunk, inter_qp,slicedim,allowShapeChange))
+    p.start()
+    clea2Set()
 
 if __name__ == '__main__':
     def filesel(sender, app_data, user_data):
@@ -648,7 +410,7 @@ if __name__ == '__main__':
                     dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="VarSearch")
                     with dpg.child_window(height=-1,border=True):
                         with dpg.filter_set(tag="VarSearch"):
-                            for stri in SIMPLE_NODES.keys():
+                            for stri in Node2Class.keys():
                                 with dpg.group(filter_key=stri):
                                     a=dpg.add_text(stri)
                                     with dpg.drag_payload(parent=a, drag_data=stri, payload_type="item"):

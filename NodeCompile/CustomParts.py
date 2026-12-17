@@ -5,6 +5,8 @@ from NodeCompile.ValuedNodes import ValuedNode
 
 
 class ArgumentNode(StartNode):
+    def getVal2Use(self):
+        return {"__CustomNodeBuilder__"}
     default_value = ''
 
     def genP2(self, flag):
@@ -27,6 +29,9 @@ class OutputNode(EndNode):
     default_value = ''
     def genP1(self, flag):
         return f'{self.value}'
+
+    def getVal2Use(self):
+        return {"__CustomNodeBuilder__"}
 
     @classmethod
     def valFromGraph(cls, attributes):

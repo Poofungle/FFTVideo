@@ -3,8 +3,16 @@ import json
 import GUINew
 import NodeCompile.NodeParts
 import dearpygui.dearpygui as dpg
-class FunctionalNode(NodeCompile.NodeParts.Node):
 
+from NodeCompile.CustomParts import ArgumentNode, OutputNode
+
+
+def getCallName(kind: str):
+    if kind.startswith("aten::"):
+        return "torch.ops.aten."+kind.split("aten::",2)[1]
+    if kind.startswith(GUINew.CUSTOM_PRE):
+        return kind.split(GUINew.CUSTOM_PRE)[1]
+class FunctionalNode(NodeCompile.NodeParts.Node):
     @classmethod
     def fromParsed(cls,kind,index,node,vals=None):
         args = []
@@ -17,6 +25,7 @@ class FunctionalNode(NodeCompile.NodeParts.Node):
 
     @classmethod
     def genGraphNode(cls, vals=None,kind=None):
+
         atts=[]
         funcn = kind
         for i, arg in enumerate(GUINew.funcs[funcn]["args"]):
@@ -33,19 +42,30 @@ class FunctionalNode(NodeCompile.NodeParts.Node):
         return atts
 
     def genP2(self,flag):
-        return f'{self.kind}({", ".join([f"{line.input.name} = {line.output.outId}" for line in self.getRelysOn(flag,True)])})'
+        return f'{getCallName(self.kind)}({", ".join([f"{line.input.name} = {line.output.outId}" for line in self.getRelysOn(flag,True)])})'
 
 
 class CustomNode(FunctionalNode):
-
-
-
-
-
     @classmethod
     def fromParsed(cls,kind,index,node,vals=None):
         with open(GUINew.CUSTOMS_DIR / f"{kind.split(GUINew.CUSTOM_PRE)[1]}.json") as f:
             data = json.load(f)
+            if kind not in NodeCompile.NodeParts.custNodeDefs:
+                pnodes = data["nodes"]
+                plinks = data["links"]
+                nodeObjs, collectedNodes,g = GUINew.collectNodes(pnodes, plinks, (ArgumentNode,OutputNode))
+                for i, node in collectedNodes[ArgumentNode]:
+                    node.prop()
+                for i, node in collectedNodes[OutputNode]:
+                    node.prop()
+                custN = g.getAllNodeFlaged("__CustomNodeBuilder__")
+                SafeNode = NodeCompile.NodeParts.orderNodes(custN, "__CustomNodeBuilder__")
+                curS = NodeCompile.NodeParts.compileNodes(SafeNode, "__CustomNodeBuilder__")
+                defString = f"def {getCallName(kind)}({', '.join([f'{node.value}' for i, node in collectedNodes[ArgumentNode]])}):\n"
+                for line in curS.splitlines():
+                    defString += f"\t{line}\n"
+                defString += f"\treturn {', '.join([f'{node.value}' for i, node in collectedNodes[OutputNode]])}"
+                NodeCompile.NodeParts.custNodeDefs[kind] = defString
             args = []
             for arg in data["args"]:
                 args.append((arg, "*"))

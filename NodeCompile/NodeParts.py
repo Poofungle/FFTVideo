@@ -1,24 +1,34 @@
 import dearpygui.dearpygui as dpg
 
-allInAll = []
-def clearAllInAll():
-    global allInAll
-    allInAll = []
+class Graph:
+    def __init__(self):
+        self.allInAll = []
+    def clearAllInAll(self):
+        self.allInAll.clear()
 
-def getAllFlaged(kind):
-    flaged = []
-    for nodeOrLink in allInAll:
-        if hasFlag(nodeOrLink,kind):
-            flaged.append(nodeOrLink)
-    return flaged
-
-def getAllNodeFlaged(kind):
-    flaged = []
-    for nodeOrLink in allInAll:
-        if isinstance(nodeOrLink,Node):
-            if hasFlag(nodeOrLink,kind):
+    def getAllFlaged(self,kind):
+        flaged = []
+        for nodeOrLink in self.allInAll:
+            if hasFlag(nodeOrLink, kind):
                 flaged.append(nodeOrLink)
-    return flaged
+        return flaged
+
+    def getAllNodeFlaged(self,kind):
+        flaged = []
+        for nodeOrLink in self.allInAll:
+            if isinstance(nodeOrLink, Node):
+                if hasFlag(nodeOrLink, kind):
+                    flaged.append(nodeOrLink)
+        return flaged
+
+custNodeDefs = {}
+def clea2Set():
+    global custNodeDefs
+    custNodeDefs.clear()
+
+
+
+
 
 
 def compileNodes(orderedNodes, flag):
@@ -28,7 +38,8 @@ def compileNodes(orderedNodes, flag):
             i=0
             for l in out.links:
                 if hasFlag(l, flag):
-                    i+=1
+                    if hasFlag(l.input.node,flag): #This hopefully removed Extra
+                        i+=1
             remaining[out]=i
     lines = []
     for node in orderedNodes:
@@ -109,7 +120,6 @@ class Output(Socket):
 
 class Link:
     def __init__(self, output: Output, input: Input):
-        allInAll.append(self)
         self.flagup: set=set()
         self.flagdown: set=set()
         self.output: Output = output
@@ -158,7 +168,6 @@ class Node:
             Output(self, name, typee, i)
             for i, (name, typee) in enumerate(outputs)
         ]
-        allInAll.append(self)
 
     def genP1(self, flag):
         p1 = ", ".join([out.outId for out in self.outputs])
@@ -234,10 +243,14 @@ class Node:
 class StartNode(Node):
 
     def genP2(self, flag):
-        return f'{self.kind.split(" ")[0].lower()}'
+        #should move to value based
+        return f'{self.kind.split(" ")[0].lower()}\ndel {self.kind.split(" ")[0].lower()}' #Might remove del statement
+
+    def getVal2Use(self):
+        return {self.value} if self.value else {self.kind.split(" ")[0]}
 
     def prop(self):
-        touse = {self.value} if self.value else {self.kind.split(" ")[0]}
+        touse = self.getVal2Use()
         print(touse)
         toDoNodes: list[Node] = [self]
         exploredNodes = set()
@@ -270,8 +283,13 @@ class EndNode(Node):
             raise RuntimeError("Two inputs with same channel going to same end")
         return f'{self.getRelysOn(flag)[0].outId}'
 
+
+
+    def getVal2Use(self):
+        return {self.value} if self.value else {self.kind.split(" ")[0]}
+
     def prop(self):
-        touse = {self.value} if self.value else {self.kind.split(" ")[0]}
+        touse = self.getVal2Use()
         toDoNodes: list[Node] = [self]
         exploredNodes = set()
         while len(toDoNodes) > 0:
