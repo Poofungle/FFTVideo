@@ -1,0 +1,479 @@
+import json
+from multiprocessing import Process
+
+import dearpygui.dearpygui as dpg
+import importlib
+from operator import attrgetter
+from pathlib import Path
+
+from NodeCompile import ValuedNodes, FunctionalNodes, NodeParts, CustomParts
+from NodeCompile.NodeParts import Node, Link, Input, StartNode, EndNode, \
+    orderNodes, compileNodes, custNodeDefs, clea2Set, Graph
+
+from main import applyFTT
+
+SAVE_DIR = Path("saves")
+SAVE_DIR.mkdir(exist_ok=True)
+CUSTOMS_DIR = Path("customs")
+CUSTOMS_DIR.mkdir(exist_ok=True)
+EDITOR = "NodeEditor"
+CUSTOM_PRE = "user::"
+with open('atens.json', 'r') as file:
+    funcs = json.load(file)
+
+if __name__ == '__main__':
+
+    def get_object_from_path(dotted_path: str):
+        parts = dotted_path.split(".")
+        obj = importlib.import_module(parts[0])
+        if len(parts) > 1:
+            obj = attrgetter(".".join(parts[1:]))(obj)
+        return obj
+
+    def getDoc(path):
+        func = get_object_from_path(path)
+        return getattr(func, "__doc__", None)
+
+    dpg.create_context()
+    dpg.create_viewport(title= "Test")
+    dpg.setup_dearpygui()
+
+
+
+#Possible future goals: live type enforcing, bug prevention, color coded links
+def link_cb(sender, app_data):
+    input_pin = app_data[1]
+    links = dpg.get_item_children(sender, slot=0) or []
+
+    if not dpg.is_key_down(dpg.mvKey_ModShift):
+        if not (dpg.get_item_label(dpg.get_item_parent(app_data[0])) in ["Audio Start", "Video Start"]):
+            for link in links:
+                cfg = dpg.get_item_configuration(link)
+                if cfg["attr_1"] == input_pin or cfg["attr_2"] == input_pin:
+                    dpg.delete_item(link)
+    dpg.add_node_link(app_data[0], app_data[1], parent=sender)
+
+def delink_cb(sender, app_data):
+    dpg.delete_item(app_data)
+
+
+def delNode(node):
+    attrs = set(dpg.get_item_children(node, 1))
+    for link in dpg.get_item_children(EDITOR, 0):
+        cfg = dpg.get_item_configuration(link)
+        if cfg["attr_1"] in attrs or cfg["attr_2"] in attrs:
+            dpg.delete_item(link)
+    dpg.delete_item(node)
+
+
+Node2Class = {
+    "Video Start": NodeParts.StartNode,
+    "Video End": NodeParts.EndNode,
+    "Audio Start": NodeParts.StartNode,
+    "Audio End": NodeParts.EndNode,
+    "Number": ValuedNodes.DoubleNode,
+    "Integer": ValuedNodes.IntegerNode,
+    "Any": ValuedNodes.ValuedNode,
+    "List": ValuedNodes.ListNode,
+    "Argument": CustomParts.ArgumentNode,
+    "Output": CustomParts.OutputNode,
+    "Comment": CustomParts.CommentNode,
+
+}
+
+def getNode2Class(kind):
+    if kind in Node2Class:
+        return Node2Class[kind]
+    elif CUSTOM_PRE in kind:
+        return FunctionalNodes.CustomNode
+    else:
+        return FunctionalNodes.FunctionalNode
+
+def create_node(kind, pos,val=None):
+    nodeGen = getNode2Class(kind).genGraphNode(vals=val,kind=kind)
+    with dpg.node(label=kind, parent=EDITOR, pos=pos) as node:
+        for att, poofungle in nodeGen:
+            with att():
+                poofungle()
+    return node
+
+#Probably should be moved
+def parse(nodes,links):
+    attlookup = {}  # att ID -> (att index, node index)
+    saved_nodes = []
+    for nodeindex, node in enumerate(nodes):
+        atts = dpg.get_item_children(node, 1)
+        for attindex, att in enumerate(atts):
+            attlookup[att] = (nodeindex, attindex)
+        kind = dpg.get_item_label(node)
+        saved_node = {"kind": kind, "pos": dpg.get_item_pos(node)}
+        val = getNode2Class(kind).valFromGraph(atts)
+        if val is not None:
+            saved_node["value"] = val
+        saved_nodes.append(saved_node)
+    saved_links = []
+    for linkindex, link in enumerate(links):
+        cfg = dpg.get_item_configuration(link)
+        a1, a2 = cfg["attr_1"], cfg["attr_2"]
+        if a1 in attlookup and a2 in attlookup:  # Don't include broken nodes
+            saved_links.append([attlookup[a1], attlookup[a2]])  # (Node index, attributes index) -> other end
+    return saved_nodes, saved_links
+
+def save_selected(sender, app_data, user_data):
+    name = dpg.get_value("SaveName")
+    nodes = dpg.get_selected_nodes(EDITOR)
+    links = dpg.get_selected_links(EDITOR)
+    if not name or not nodes:
+        return
+    saved_nodes, saved_links = parse(nodes, links)
+    stink = 0
+    rets = []
+    args=[]
+
+    for n,saved_node in enumerate(saved_nodes):
+        kind = getNode2Class(saved_node["kind"])
+        if kind is CustomParts.OutputNode:
+            rets.append(saved_node["value"])
+        elif kind is CustomParts.ArgumentNode:
+            args.append(saved_node["value"])
+        elif kind is NodeParts.StartNode or kind is NodeParts.EndNode:
+            stink +=1
+
+    if stink == 0 and len(rets) + len(args)>0:
+        with dpg.window(label="???", width=600, height=400,on_close=lambda s: dpg.delete_item(s)) as win:
+            dpg.add_text("Would you like to save as a custom node?")
+            with dpg.group(horizontal=True):
+                dpg.add_button(
+                    label="Yes",
+                    callback=lambda: (save(name, saved_nodes, saved_links, CUSTOMS_DIR,args,rets),
+                                      dpg.delete_item(win))
+                )
+                dpg.add_button(
+                    label="No",
+                    callback=lambda: (save(name, saved_nodes, saved_links, SAVE_DIR),
+                                      dpg.delete_item(win))
+                )
+    else:
+        save(name, saved_nodes, saved_links, SAVE_DIR)
+        #with open(SAVE_DIR / f"{name}.json", "w") as f:
+        #    json.dump({"nodes":saved_nodes,"links":saved_links}, f)
+def save(name,saved_nodes,saved_links,SAVE_DIRs,args = None,rets=None):
+    with open(SAVE_DIRs / f"{name}.json", "w") as f:
+        if args:
+            json.dump({"nodes": saved_nodes, "links": saved_links,"args":args,"rets":rets}, f)
+        else:
+            json.dump({"nodes": saved_nodes, "links": saved_links}, f)
+        refresh_saved()
+def load_saved(file, pos,custom=False):
+    if custom:
+        with open(CUSTOMS_DIR / f"{file}.json") as f:
+            data = json.load(f)
+    else:
+        with open(SAVE_DIR / f"{file}.json") as f:
+            data = json.load(f)
+    min_x = min(n["pos"][0] for n in data["nodes"])
+    min_y = min(n["pos"][1] for n in data["nodes"])
+    nodes = []
+    for nodeEntry in data["nodes"]:
+        nodePos = (nodeEntry["pos"][0]-min_x+pos[0], nodeEntry["pos"][1]-min_y+pos[1])
+        kind = nodeEntry["kind"]
+        val = nodeEntry.get("value",None)
+        node = create_node(kind,nodePos,val)
+        nodes.append(node)
+    for linkEntry in data["links"]:
+        attA = dpg.get_item_children(nodes[linkEntry[0][0]], 1)[linkEntry[0][1]]
+        attB = dpg.get_item_children(nodes[linkEntry[1][0]], 1)[linkEntry[1][1]]
+        dpg.add_node_link(attA,attB,parent=EDITOR)
+
+#Works well, however the "fallback" is the first one triggered, a more robust option would be good.
+def drop_cb(sender, app_data, user_data):
+    mx, my = dpg.get_mouse_pos(local=False)
+    ex, ey = dpg.get_item_rect_min(EDITOR)
+    for node in dpg.get_item_children(EDITOR, 1) or []:
+        sx, sy = dpg.get_item_rect_min(node)
+        gx, gy = dpg.get_item_pos(node)
+        if sx or sy:
+            ex, ey = sx - gx, sy - gy
+            break
+    pos = [mx - ex, my - ey]
+    if app_data.startswith("(LoadSave)"):
+        load_saved(app_data.split("(LoadSave)")[1], pos)
+    elif app_data.startswith("(LoadNSave)"):
+        load_saved(app_data.split("(LoadNSave)")[1], pos,True)
+    elif app_data.startswith("(LoadNode)"):
+        create_node(CUSTOM_PRE+app_data.split("(LoadNode)")[1], pos)
+    else:
+        create_node(app_data,pos)
+
+def delSav(sender, app_data, user_data):
+    Path(user_data).unlink()
+    refresh_saved()
+def refresh_saved():
+    dpg.delete_item("SavedList", children_only=True)
+    for f in sorted(SAVE_DIR.glob("*.json")):
+        with dpg.group(parent="SavedList",horizontal=True):
+            t = dpg.add_text(f.stem, color=(127, 255, 127))
+            b=dpg.add_button(label="D", callback=delSav, user_data=f)
+            with dpg.tooltip(parent=b):
+                dpg.add_text("delete")
+            with dpg.drag_payload(parent=t, drag_data="(LoadSave)" + f.stem, payload_type="item"):
+                dpg.add_text(f.stem, color=(127, 255, 127))
+    for f in sorted(CUSTOMS_DIR.glob("*.json")):
+        with dpg.group(parent="SavedList",horizontal=True):
+            t = dpg.add_text(f.stem, color=(0, 127, 255))
+            b=dpg.add_button(label="D", callback=delSav, user_data=f)
+            with dpg.tooltip(parent=b):
+                dpg.add_text("delete")
+            with dpg.drag_payload(parent=t, drag_data="(LoadNode)" + f.stem, payload_type="item"):
+                dpg.add_text(f.stem, color=(0, 127, 255))
+
+def callback(sender, app_data, user_data):
+    dpg.set_value(user_data, app_data)
+
+#This needs improvement
+def opentextbox(sender, app_data, user_data):
+    with dpg.window(label="Doc String",width=600,height=400,on_close=lambda s: dpg.delete_item(s)):
+        dpg.add_text(getDoc(user_data.split(".")[0].replace("fft_","fft.").replace("linalg_","linalg.").replace("special_","special.").replace("aten::","torch.")),wrap=0)
+
+
+def collectNodes(pnodes,plinks,types):
+    g = Graph()
+    collectedNodes = {}
+    nodeObjs: dict[int, Node] ={}
+    for index, node in enumerate(pnodes):
+        kind = node["kind"]
+        nodeType = getNode2Class(kind)
+        nodew = nodeType.fromParsed(kind,index,funcs.get(kind),node.get("value"))
+        if nodeType in types:
+            if collectedNodes.get(nodeType):
+                collectedNodes[nodeType].append((index, nodew))
+            else:
+                collectedNodes[nodeType] = [(index,nodew)]
+        nodeObjs[index] = nodew
+        g.allInAll.append(nodew)
+
+
+    for index, ((n1,a1), (n2,a2)) in enumerate(plinks):
+        node1 = nodeObjs[n1]
+        node2 = nodeObjs[n2]
+        arg1=node1.getarg(a1)
+        arg2=node2.getarg(a2)
+        if isinstance(arg1, Input):
+            linkObj = Link(arg2,arg1)
+        else:
+            linkObj = Link(arg1, arg2)
+        g.allInAll.append(linkObj)
+    return nodeObjs, collectedNodes,g
+
+
+def run(sender, app_data, user_data):
+    clea2Set()
+    input_path=dpg.get_value("File Input")
+    out_path=dpg.get_value("File Out")
+    if not(input_path and out_path):
+        raise RuntimeError("Must select a Input and Output filepath")
+    nodes = dpg.get_item_children(EDITOR, 1) or []
+    links = dpg.get_item_children(EDITOR, 0) or []
+    pnodes, plinks = parse(nodes,links)
+    nodeObjs, collectedNodes,g = collectNodes(pnodes,plinks,(StartNode,EndNode))
+    vsn,ven,asn,aen = 0,0,0,0
+    #Technically we could have more than two channels now, not sure what to do with that ability yet.
+    for i,node in collectedNodes[StartNode]:
+        if node.kind=="Video Start":
+            vsn+=1
+            VideoStart: StartNode = node
+        if node.kind=="Audio Start":
+            asn+=1
+            AudioStart: StartNode = node
+    for i,node in collectedNodes[EndNode]:
+        if node.kind=="Video End":
+            ven+=1
+            VideoEnd: EndNode = node
+        if node.kind=="Audio End":
+            aen+=1
+            AudioEnd: EndNode = node
+    if not (vsn==1 and asn==1 and ven==1 and aen==1):
+        raise ValueError("Must be one and only one of each of the following: Video End, Audio End, Video Start, Audio Start")
+    VideoStart.prop()
+    VideoEnd.prop()
+    AudioStart.prop()
+    AudioEnd.prop()
+    videoF = g.getAllNodeFlaged("Video")
+    audioF = g.getAllNodeFlaged("Audio")
+    SafeNodeV = orderNodes(videoF,"Video")
+    SafeNodeA = orderNodes(audioF,"Audio")
+
+    print("_________")
+    print("Video String")
+    runstrV = compileNodes(SafeNodeV,"Video")
+    print(runstrV)
+    print("_________")
+    print("Audio String")
+    runstrA = compileNodes(SafeNodeA,"Audio")
+    print(runstrA)
+    print("_________")
+    print("Custom String")
+    customNodes="\n".join(custNodeDefs.values())
+    print(customNodes)
+
+    expectedMul = dpg.get_value("expectedMul")/100
+    gpu_fraction = dpg.get_value("gpu_fraction")/100
+    gpu_prop_for_stor = dpg.get_value("gpu_prop_for_stor")/100
+    extrarowspace = dpg.get_value("extrarowspace")
+    decode_chunk = dpg.get_value("decode_chunk")
+    inter_qp = dpg.get_value("inter_qp")
+    slicedim = dpg.get_value("slicedim")
+    allowShapeChange = dpg.get_value("allowShapeChange")
+
+    p = Process(target=applyFTT, args=(input_path, out_path, runstrV,runstrA,customNodes, expectedMul,gpu_fraction, gpu_prop_for_stor, extrarowspace,decode_chunk, inter_qp,slicedim,allowShapeChange))
+    p.start()
+    clea2Set()
+
+if __name__ == '__main__':
+    def filesel(sender, app_data, user_data):
+        print("Sender: ", sender)
+        print("App Data: ", app_data)
+        dpg.set_value("File Input", list(app_data["selections"].values())[0])
+
+
+    video_exts = [".mp4", ".mov", ".mkv", ".webm", ".avi", ".flv"]
+    with dpg.file_dialog(directory_selector=False, show=False,file_count=1, callback=filesel, id="file_dialog_id", width=700,
+                         height=400):
+        dpg.add_file_extension(".*")
+        dpg.add_file_extension("", color=(195, 203, 208, 255))
+        for ext in video_exts:
+            dpg.add_file_extension(ext, color=(0, 255, 0, 255), custom_text="[Detected Video]")
+
+    with dpg.window(label="Main", tag="main"):
+        with dpg.table(header_row=False,resizable=True,policy=dpg.mvTable_SizingStretchProp):
+            dpg.add_table_column(init_width_or_weight=1.5)
+            dpg.add_table_column(init_width_or_weight=3)
+            dpg.add_table_column(init_width_or_weight=1)
+            with dpg.table_row():
+                with dpg.group():
+                    dpg.add_text("Nodes")
+                    dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="NodeSearch")
+                    with dpg.child_window(height=400, resizable_y=True, border=True):
+                        with dpg.filter_set(tag="NodeSearch"):
+                            for func in funcs:
+                                #This could be updated, but it works (Low priority)
+                                r="(" + ", ".join(funcs[func]["returns"])+")"
+                                s=func+"("
+                                ma = len(funcs[func]["args"])-1
+                                for i, arg in enumerate(funcs[func]["args"]):
+                                    s+=arg["name"]
+                                    s+=": "
+                                    s+=arg["type"]
+                                    if not arg["required"] :
+                                        s+=" = " + str(arg["default"])
+                                    if i!=ma:
+                                        s+=", "
+
+                                s+=") -> " +r
+                                color = (255,255,255)
+                                if r=="Tensor":
+                                    color =  (255,127,255)
+                                if r=="bool":
+                                    color =  (127,127,255)
+                                with dpg.group(filter_key=f"{func} {s} {r}",horizontal=True):
+                                    a=dpg.add_text(f"{func}",color=color)
+                                    b=dpg.add_button(label="V",callback=opentextbox,user_data=func)
+                                    with dpg.tooltip(b):
+                                        dpg.add_text("Attempt to view documentation")
+                                    with dpg.tooltip(a):
+                                        dpg.add_text(s)
+                                    with dpg.drag_payload(parent=a, drag_data=func, payload_type="item"):
+                                        dpg.add_text(func,color=color)
+                    dpg.add_text("Special")
+                    dpg.add_input_text(label="Filter (inc, -exc)", callback=callback,user_data="VarSearch")
+                    with dpg.child_window(height=-1,border=True):
+                        with dpg.filter_set(tag="VarSearch"):
+                            for stri in Node2Class.keys():
+                                with dpg.group(filter_key=stri):
+                                    a=dpg.add_text(stri)
+                                    with dpg.drag_payload(parent=a, drag_data=stri, payload_type="item"):
+                                        a=dpg.add_text(stri,color=(127,127,255))
+
+
+                with dpg.child_window(tag="NodeEditorOuter",drop_callback=drop_cb,payload_type="item",border=False):
+                    with dpg.group():
+                        with dpg.child_window(tag="Console",label="Console",resizable_y=True,height=200,show=False):
+                            dpg.add_button(label="Clear",callback=lambda: dpg.delete_item("Term", children_only=True))
+                            dpg.add_separator()
+                            with dpg.child_window(tag="Term",horizontal_scrollbar=True):
+                                pass
+                        with dpg.child_window(tag="NodeEditorInner",border=False):
+                            with dpg.node_editor(tag=EDITOR,minimap=True,
+                                callback=link_cb,
+                                delink_callback=delink_cb):
+                                pass
+                                #If its hidden it doesn't work...
+                                #with dpg.node(label="HiddenUnit", show=True) as secret_node:
+                                #    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output):
+                                #        dpg.add_text("")
+
+                with dpg.child_window():
+                    with dpg.group():
+                        with dpg.child_window(height=300, resizable_y=True, border=True):
+                            dpg.add_text("Save/load")
+                            dpg.add_input_text(label="Name", tag="SaveName")
+                            dpg.add_button(label="Save", callback=save_selected)
+                            dpg.add_separator()
+                            with dpg.group(tag="SavedList"):
+                                pass
+                        with dpg.child_window(border=True):
+                            dpg.add_text("Settings/Run")
+#expectedMul=1,gpu_fraction=0.8, gpu_prop_for_stor=0.65, extrarowspace = 3,decode_chunk=32, inter_qp=14
+                            with dpg.group(horizontal=True):
+                                dpg.add_input_text(tag="File Input",hint="input",width=-110)
+                                dpg.add_button(label="Select Input",width=100,callback=lambda: dpg.show_item("file_dialog_id"))
+                            dpg.add_input_text(tag="File Out",hint="output filename",width=-1)
+                            with dpg.group(horizontal=True):
+                                dpg.add_button(label="Run",callback=run)
+                                dpg.add_input_int(tag="slicedim",width=65,label="Slice Dimension",min_clamped=True,max_clamped=True,default_value=2,min_value=0,max_value=3)
+
+                            dpg.add_text("Target Allotted GPU percentage")
+                            dpg.add_slider_float(width=-1, tag="gpu_fraction", format="%.1f%%", default_value=80,min_value=0, max_value=100)
+
+                            dpg.add_text("Proportion of GPU for video storage")
+                            dpg.add_slider_float(width=-1, tag="gpu_prop_for_stor", format="%.1f%%", default_value=65,min_value=0, max_value=100)
+
+                            dpg.add_text("Number of frames decoded at a time")
+                            dpg.add_input_int(width=-1, tag="decode_chunk", default_value=32)
+
+                            dpg.add_text("Extra Working Rows")
+                            dpg.add_input_float(width=-1, tag="extrarowspace", default_value=3)
+
+                            dpg.add_text("Compression Factor")
+                            dpg.add_slider_int(width=-1, tag="inter_qp", default_value=14,min_value=0, max_value=51)
+                            #dpg.add_checkbox(tag="allowShapeChange",label="ALlow Shape Changes",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Size Increase", show=app_data))
+                            #dpg.add_checkbox(tag="showTerm",label="Show Console",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Console", show=app_data))
+                            #dpg.add_checkbox(tag="autoShowTerm",label="Auto Show Console",default_value=True)
+
+                            with dpg.group(tag="Size Increase",show=False):
+                                dpg.add_text("Expected Size Increase")
+                                dpg.add_slider_float(width=-1,tag="expectedMul",format="%.1f%%",default_value=0,min_value=0,max_value=400)
+
+
+
+
+def delete_selected(sender=None, app_data=None):
+    for link in dpg.get_selected_links(EDITOR):
+        dpg.delete_item(link)
+    for node in dpg.get_selected_nodes(EDITOR):
+        delNode(node)
+if __name__ == '__main__':
+    #console = GUIConsole.Term("Term")
+    #sys.stdout = console
+    #sys.stderr = GUIConsole.ErrorStream(console)
+    with dpg.handler_registry():
+        dpg.add_key_press_handler(dpg.mvKey_Delete, callback=delete_selected)
+    dpg.show_viewport()
+    dpg.set_primary_window("main",True)
+    def on_load():
+        refresh_saved()
+
+    dpg.set_frame_callback(3, callback=on_load)
+    dpg.start_dearpygui()
+    dpg.destroy_context()
+
