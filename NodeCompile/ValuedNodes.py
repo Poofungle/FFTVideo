@@ -45,8 +45,6 @@ class ListNode(ValuedNode):
         return f"{self.kind}{self.getRelysOn()} connected to ({[n.node for n in self.getRelyers()]})"
 
     def getarg(self,index:int):
-        print(index)
-        print(len(self.inputs))
         if index < len(self.inputs):
             return self.inputs[index]
         return self.outputs[index - len(self.inputs)-1]

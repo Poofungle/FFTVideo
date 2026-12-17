@@ -12,6 +12,7 @@ def getCallName(kind: str):
         return "torch.ops.aten."+kind.split("aten::",2)[1]
     if kind.startswith(GUINew.CUSTOM_PRE):
         return kind.split(GUINew.CUSTOM_PRE)[1]
+    raise RuntimeError(f"Unknown kind {kind}")
 class FunctionalNode(NodeCompile.NodeParts.Node):
     @classmethod
     def fromParsed(cls,kind,index,node,vals=None):
@@ -42,6 +43,11 @@ class FunctionalNode(NodeCompile.NodeParts.Node):
         return atts
 
     def genP2(self,flag):
+        lines = self.getRelysOn(flag, True)
+        lin = [line.input for line in lines]
+        linset = set(lin)
+        if not len(linset) == len(lin):
+            raise RuntimeError("Values from the same channel go to the same node input")
         return f'{getCallName(self.kind)}({", ".join([f"{line.input.name} = {line.output.outId}" for line in self.getRelysOn(flag,True)])})'
 
 

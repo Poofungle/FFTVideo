@@ -1,28 +1,17 @@
-import gc
 import json
-import math
-import sys
-import threading
-import traceback
 from multiprocessing import Process
 
 import dearpygui.dearpygui as dpg
-import torch
 import importlib
 from operator import attrgetter
 from pathlib import Path
 
-import GUIConsole
 from NodeCompile import ValuedNodes, FunctionalNodes, NodeParts, CustomParts
-from NodeCompile.NodeParts import Node, Output, Link, Input, StartNode, EndNode, \
+from NodeCompile.NodeParts import Node, Link, Input, StartNode, EndNode, \
     orderNodes, compileNodes, custNodeDefs, clea2Set, Graph
 
 from main import applyFTT
 
-
-#This may need a full rewrite...
-#That would make the next one a rewrite of a rewrite of a rewrite...
-#                                       (GUI and speed)  (From java->python)
 SAVE_DIR = Path("saves")
 SAVE_DIR.mkdir(exist_ok=True)
 CUSTOMS_DIR = Path("customs")
@@ -33,7 +22,6 @@ with open('atens.json', 'r') as file:
     funcs = json.load(file)
 
 if __name__ == '__main__':
-
 
     def get_object_from_path(dotted_path: str):
         parts = dotted_path.split(".")
@@ -46,17 +34,13 @@ if __name__ == '__main__':
         func = get_object_from_path(path)
         return getattr(func, "__doc__", None)
 
-
-
-
-
     dpg.create_context()
     dpg.create_viewport(title= "Test")
     dpg.setup_dearpygui()
 
 
 
-#Possible future goals: live type enforcing, bug prevention
+#Possible future goals: live type enforcing, bug prevention, color coded links
 def link_cb(sender, app_data):
     input_pin = app_data[1]
     links = dpg.get_item_children(sender, slot=0) or []
@@ -83,13 +67,13 @@ def delNode(node):
 
 
 Node2Class = {
-    "Number": ValuedNodes.DoubleNode,
-    "Integer": ValuedNodes.IntegerNode,
-    "Any": ValuedNodes.ValuedNode,
     "Video Start": NodeParts.StartNode,
     "Video End": NodeParts.EndNode,
     "Audio Start": NodeParts.StartNode,
     "Audio End": NodeParts.EndNode,
+    "Number": ValuedNodes.DoubleNode,
+    "Integer": ValuedNodes.IntegerNode,
+    "Any": ValuedNodes.ValuedNode,
     "List": ValuedNodes.ListNode,
     "Argument": CustomParts.ArgumentNode,
     "Output": CustomParts.OutputNode,
@@ -113,7 +97,7 @@ def create_node(kind, pos,val=None):
                 poofungle()
     return node
 
-
+#Probably should be moved
 def parse(nodes,links):
     attlookup = {}  # att ID -> (att index, node index)
     saved_nodes = []
@@ -142,10 +126,10 @@ def save_selected(sender, app_data, user_data):
     if not name or not nodes:
         return
     saved_nodes, saved_links = parse(nodes, links)
-    #print(saved_nodes,saved_links)
     stink = 0
     rets = []
     args=[]
+
     for n,saved_node in enumerate(saved_nodes):
         kind = getNode2Class(saved_node["kind"])
         if kind is CustomParts.OutputNode:
@@ -155,8 +139,7 @@ def save_selected(sender, app_data, user_data):
         elif kind is NodeParts.StartNode or kind is NodeParts.EndNode:
             stink +=1
 
-    if stink == 0:
-        #print(output)
+    if stink == 0 and len(rets) + len(args)>0:
         with dpg.window(label="???", width=600, height=400,on_close=lambda s: dpg.delete_item(s)) as win:
             dpg.add_text("Would you like to save as a custom node?")
             with dpg.group(horizontal=True):
@@ -247,16 +230,15 @@ def refresh_saved():
 def callback(sender, app_data, user_data):
     dpg.set_value(user_data, app_data)
 
+#This needs improvement
 def opentextbox(sender, app_data, user_data):
     with dpg.window(label="Doc String",width=600,height=400,on_close=lambda s: dpg.delete_item(s)):
         dpg.add_text(getDoc(user_data.split(".")[0].replace("fft_","fft.").replace("linalg_","linalg.").replace("special_","special.").replace("aten::","torch.")),wrap=0)
 
 
-#In the rewrite I should make a node class, and then make each custom node be a sub class, then I can implement handlers more easily.
 def collectNodes(pnodes,plinks,types):
     g = Graph()
     collectedNodes = {}
-    ven, aen, asn, vsn=0,0,0,0
     nodeObjs: dict[int, Node] ={}
     for index, node in enumerate(pnodes):
         kind = node["kind"]
@@ -272,7 +254,6 @@ def collectNodes(pnodes,plinks,types):
 
 
     for index, ((n1,a1), (n2,a2)) in enumerate(plinks):
-        #print((n1,a1, n2,a2))
         node1 = nodeObjs[n1]
         node2 = nodeObjs[n2]
         arg1=node1.getarg(a1)
@@ -282,9 +263,6 @@ def collectNodes(pnodes,plinks,types):
         else:
             linkObj = Link(arg1, arg2)
         g.allInAll.append(linkObj)
-
-
-
     return nodeObjs, collectedNodes,g
 
 
@@ -293,7 +271,7 @@ def run(sender, app_data, user_data):
     input_path=dpg.get_value("File Input")
     out_path=dpg.get_value("File Out")
     if not(input_path and out_path):
-        return
+        raise RuntimeError("Must select a Input and Output filepath")
     nodes = dpg.get_item_children(EDITOR, 1) or []
     links = dpg.get_item_children(EDITOR, 0) or []
     pnodes, plinks = parse(nodes,links)
@@ -378,7 +356,7 @@ if __name__ == '__main__':
                     with dpg.child_window(height=400, resizable_y=True, border=True):
                         with dpg.filter_set(tag="NodeSearch"):
                             for func in funcs:
-
+                                #This could be updated, but it works (Low priority)
                                 r="(" + ", ".join(funcs[func]["returns"])+")"
                                 s=func+"("
                                 ma = len(funcs[func]["args"])-1
@@ -429,6 +407,10 @@ if __name__ == '__main__':
                                 callback=link_cb,
                                 delink_callback=delink_cb):
                                 pass
+                                #If its hidden it doesn't work...
+                                #with dpg.node(label="HiddenUnit", show=True) as secret_node:
+                                #    with dpg.node_attribute(attribute_type=dpg.mvNode_Attr_Output):
+                                #        dpg.add_text("")
 
                 with dpg.child_window():
                     with dpg.group():
@@ -464,9 +446,9 @@ if __name__ == '__main__':
 
                             dpg.add_text("Compression Factor")
                             dpg.add_slider_int(width=-1, tag="inter_qp", default_value=14,min_value=0, max_value=51)
-                            dpg.add_checkbox(tag="allowShapeChange",label="ALlow Shape Changes",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Size Increase", show=app_data))
-                            dpg.add_checkbox(tag="showTerm",label="Show Console",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Console", show=app_data))
-                            dpg.add_checkbox(tag="autoShowTerm",label="Auto Show Console",default_value=True)
+                            #dpg.add_checkbox(tag="allowShapeChange",label="ALlow Shape Changes",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Size Increase", show=app_data))
+                            #dpg.add_checkbox(tag="showTerm",label="Show Console",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Console", show=app_data))
+                            #dpg.add_checkbox(tag="autoShowTerm",label="Auto Show Console",default_value=True)
 
                             with dpg.group(tag="Size Increase",show=False):
                                 dpg.add_text("Expected Size Increase")
