@@ -1,4 +1,5 @@
 import json
+import sys
 from multiprocessing import Process
 
 import dearpygui.dearpygui as dpg
@@ -6,6 +7,7 @@ import importlib
 from operator import attrgetter
 from pathlib import Path
 
+import GUIConsole
 from NodeCompile import ValuedNodes, FunctionalNodes, NodeParts, CustomParts
 from NodeCompile.NodeParts import Node, Link, Input, StartNode, EndNode, \
     orderNodes, compileNodes, custNodeDefs, clea2Set, Graph
@@ -78,6 +80,7 @@ Node2Class = {
     "Argument": CustomParts.ArgumentNode,
     "Output": CustomParts.OutputNode,
     "Comment": CustomParts.CommentNode,
+    "Python Block": CustomParts.PythonNode,
 
 }
 
@@ -446,7 +449,7 @@ if __name__ == '__main__':
 
                             dpg.add_text("Compression Factor")
                             dpg.add_slider_int(width=-1, tag="inter_qp", default_value=14,min_value=0, max_value=51)
-                            #dpg.add_checkbox(tag="allowShapeChange",label="ALlow Shape Changes",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Size Increase", show=app_data))
+                            dpg.add_checkbox(tag="allowShapeChange",label="ALlow Shape Changes",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Size Increase", show=app_data))
                             #dpg.add_checkbox(tag="showTerm",label="Show Console",default_value=False,callback=lambda sender, app_data: dpg.configure_item("Console", show=app_data))
                             #dpg.add_checkbox(tag="autoShowTerm",label="Auto Show Console",default_value=True)
 

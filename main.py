@@ -13,9 +13,14 @@ import numpy as np
 import torch
 from torchcodec.decoders import VideoDecoder, set_cuda_backend, AudioDecoder
 from torchcodec.encoders import VideoEncoder, AudioEncoder
-import static_ffmpeg
+import shutil
 
-ffmpeg, ffprobe = static_ffmpeg.run.get_or_fetch_platform_executables_else_raise()
+ffmpeg = shutil.which("ffmpeg")
+ffprobe = shutil.which("ffprobe")
+
+if not ffmpeg or not ffprobe:
+    raise RuntimeError("FFmpeg or FFprobe not found on PATH. Ensure Gyan.FFmpeg.Shared is installed.")
+
 print("FFmpeg:", ffmpeg)
 
 def stacktofile(encoded_tensors, out_path, audio,chunk=16, device="cuda", fps=None,slicedim=2):

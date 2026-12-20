@@ -98,3 +98,8 @@ class ListNode(ValuedNode):
          (lambda: dpg.node_attribute(attribute_type=mvNode_Attr_Output), lambda: dpg.add_text("list"))]
 
 
+
+
+
+
+
