@@ -60,9 +60,10 @@ echo [4/5] Installing Dependencies (May take a while)
 
 uv sync --locked
 
-choice /c YN /m "[5/5] Run Dumper.py (Required for node generation)?"
+choice /c YN /m "[5/5] Run Dumper.py (required for node generation)?"
 if errorlevel 2 goto :done
 
+echo Running... please wait
 uv run Dumper.py
 
 :done
