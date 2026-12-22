@@ -23,6 +23,9 @@ CUSTOM_PRE = "user::"
 with open('atens.json', 'r') as file:
     funcs = json.load(file)
 
+#Needs clean up
+
+
 if __name__ == '__main__':
 
     def get_object_from_path(dotted_path: str):
@@ -37,7 +40,8 @@ if __name__ == '__main__':
         return getattr(func, "__doc__", None)
 
     dpg.create_context()
-    dpg.create_viewport(title= "Test")
+    # I plan on changing the name but need an idea first
+    dpg.create_viewport(title= "FFTVideo")
     dpg.setup_dearpygui()
 
 
@@ -331,6 +335,7 @@ def run(sender, app_data, user_data):
     p = Process(target=applyFTT, args=(input_path, out_path, runstrV,runstrA,customNodes, expectedMul,gpu_fraction, gpu_prop_for_stor, extrarowspace,decode_chunk, inter_qp,slicedim,allowShapeChange))
     p.start()
     clea2Set()
+    del g
 
 if __name__ == '__main__':
     def filesel(sender, app_data, user_data):

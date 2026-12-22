@@ -78,13 +78,15 @@ class CommentNode(ValuedNode):
 
 
 class PythonNode(ListNode):
-    def __repr__(self):
-        return f"{self.kind}{self.getRelysOn()} connected to ({[n.node for n in self.getRelyers()]})"
 
-    def getarg(self, index: int):
+    def getarg(self,index:int):
         if index < len(self.inputs):
             return self.inputs[index]
-        return self.outputs[index - len(self.inputs) - 1]
+        return self.outputs[index - len(self.inputs)]
+
+
+    def __repr__(self):
+        return f"{self.kind}{self.getRelysOn()} connected to ({[n.node for n in self.getRelyers()]})"
 
     @classmethod
     def fromParsed(cls, kind, index, node, vals=None):
@@ -114,14 +116,6 @@ class PythonNode(ListNode):
 
 
     default_value = [[""],[""],""]
-
-    @classmethod
-    def remove_list_input(cls, attr_id):
-        for link in dpg.get_item_children(dpg.get_item_parent(dpg.get_item_parent(attr_id)), slot=0) or []:
-            cfg = dpg.get_item_configuration(link)
-            if cfg["attr_1"] == attr_id or cfg["attr_2"] == attr_id:
-                dpg.delete_item(link)
-        dpg.delete_item(attr_id)
 
     @classmethod
     def getWidget(cls, vals):
